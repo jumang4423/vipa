@@ -117,6 +117,11 @@ CORS = {
 
 
 KINDS = ("weight", "meal", "mood", "sleep", "steps", "health")
+
+
+def _new_id():
+    import uuid
+    return uuid.uuid4().hex[:8]
 _DAY_LOCK = threading.Lock()
 
 
@@ -149,51 +154,115 @@ def read_day(day=None):
         log.warning("vipa: %s is unreadable (%s); treating it as empty", path, e)
         data = {}
     entries = data.get("entries") or []
+    missing = [e for e in entries if not e.get("id")]
+    if missing:                      # old files: give every entry an identity it can be edited by
+        for e in missing:
+            e["id"] = _new_id()
+        try:
+            data["entries"] = entries
+            _write_day(day, data)
+        except Exception as e:
+            log.warning("vipa: could not persist ids: %s", e)
     entries.sort(key=_ts_key)
     return {"date": day, "entries": entries}
 
 
-def log_entry(kind, text="", kcal=None, kg=None, ts=None):
-    """Append one record for today. Shared by the HTTP endpoint and the vipa_log tool."""
+def log_entry(kind, text="", kcal=None, kg=None, ts=None, action="add", entry_id=None):
+    """Add, update or delete one record for today.
+
+    The diary is not a chat log: a wrong record is *edited*, never annotated. Every entry
+    carries an id so the caller can point at it. Adding something identical to an entry that
+    already exists is refused, because that is how "もう一枚" became two identical lines.
+    """
     import datetime
     if kind not in KINDS:
         raise ValueError("kind must be one of " + ", ".join(KINDS))
+    action = (action or "add").strip().lower()
+    if action not in ("add", "update", "delete"):
+        raise ValueError("action must be add, update or delete")
+
     now = datetime.datetime.now()
     ts = ts or now.strftime("%H:%M")
     if not re.fullmatch(r"\d{1,2}:\d{2}", str(ts)):
         ts = now.strftime("%H:%M")
     hh, mm = str(ts).split(":")
-    entry = {"ts": "%02d:%s" % (int(hh), mm), "kind": kind}
-    if text:
-        entry["text"] = str(text)[:2000]
-    if kcal not in (None, ""):
-        try:
-            entry["kcal"] = int(round(float(kcal)))
-        except Exception:
-            pass
-    if kg not in (None, ""):
-        try:
-            entry["kg"] = round(float(kg), 1)
-        except Exception:
-            pass
-    os.makedirs(DAYS, mode=0o700, exist_ok=True)
-    try:
-        os.chmod(DAYS, 0o700)
-    except OSError:
-        pass
+
+    def clean(field, value):
+        if value in (None, ""):
+            return None
+        if field == "kcal":
+            try:
+                return int(round(float(value)))
+            except Exception:
+                return None
+        if field == "kg":
+            try:
+                return round(float(value), 1)
+            except Exception:
+                return None
+        return str(value)[:2000]
+
     path, day = _day_path()
     with _DAY_LOCK:
         data = read_day(day)
-        data["entries"].append(entry)
+        entries = data.get("entries") or []
+
+        if action == "delete":
+            target = [e for e in entries if e.get("id") == entry_id]
+            if not target:
+                raise ValueError("no entry with id %s" % entry_id)
+            data["entries"] = [e for e in entries if e.get("id") != entry_id]
+            _write_day(day, data)
+            return {"deleted": target[0]}
+
+        if action == "update":
+            target = [e for e in entries if e.get("id") == entry_id]
+            if not target:
+                raise ValueError("no entry with id %s" % entry_id)
+            e = target[0]
+            e["kind"] = kind
+            e["ts"] = "%02d:%s" % (int(hh), mm)
+            for f in ("text", "kcal", "kg"):
+                v = clean(f, {"text": text, "kcal": kcal, "kg": kg}[f])
+                if v is None:
+                    e.pop(f, None)
+                else:
+                    e[f] = v
+            data["entries"] = entries
+            data["entries"].sort(key=_ts_key)
+            _write_day(day, data)
+            return {"updated": e}
+
+        entry = {"id": _new_id(), "ts": "%02d:%s" % (int(hh), mm), "kind": kind}
+        for f in ("text", "kcal", "kg"):
+            v = clean(f, {"text": text, "kcal": kcal, "kg": kg}[f])
+            if v is not None:
+                entry[f] = v
+
+        for e in entries:                 # identical record already there?
+            if e.get("kind") == entry.get("kind") \
+                    and e.get("text") == entry.get("text") \
+                    and e.get("kcal") == entry.get("kcal") \
+                    and e.get("kg") == entry.get("kg"):
+                return {"duplicate": True, "entry": e}
+
+        entries.append(entry)
+        data["entries"] = entries
         data["entries"].sort(key=_ts_key)
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    return entry
+        _write_day(day, data)
+        return {"entry": entry}
+
+
+def _write_day(day, data):
+    path, _ = _day_path(day)
+    os.makedirs(DAYS, mode=0o700, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
 
 
 def weights(n=30):
@@ -213,19 +282,36 @@ def weights(n=30):
 
 
 def _tool_log(args, **_):
-    """vipa_log: record what the body reports, in one call."""
+    """vipa_log: add, update or delete one record of the body."""
     kind = str(args.get("kind") or "").strip().lower()
+    action = str(args.get("action") or "add").strip().lower()
+    entry_id = (str(args.get("id") or "").strip() or None)
     try:
-        entry = log_entry(kind, str(args.get("text") or "").strip(),
-                          args.get("kcal"), args.get("kg"), args.get("ts"))
+        if action == "delete":
+            out = log_entry(kind, action="delete", entry_id=entry_id)
+            e = out["deleted"]
+            return "deleted %s %s — %s" % (e.get("ts"), e.get("kind"), e.get("text") or "")
+        out = log_entry(kind, str(args.get("text") or "").strip(),
+                        args.get("kcal"), args.get("kg"), args.get("ts"),
+                        action="update" if action == "update" else "add",
+                        entry_id=entry_id)
     except Exception as e:
         return "Error: %s" % e
-    bits = [entry["ts"], entry["kind"]]
-    if entry.get("kcal"):
-        bits.append("%d kcal" % entry["kcal"])
-    if entry.get("kg"):
-        bits.append("%s kg" % entry["kg"])
-    return "logged " + " ".join(bits) + (" — " + entry["text"] if entry.get("text") else "")
+
+    if out.get("duplicate"):
+        e = out["entry"]
+        return ("already recorded as one entry (id %s): %s %s %s. If the user means a second "
+                "portion, update that entry instead of adding an identical line."
+                % (e.get("id"), e.get("ts"), e.get("kind"), e.get("text") or ""))
+
+    e = out.get("updated") or out.get("entry")
+    bits = [e.get("id"), e.get("ts"), e.get("kind")]
+    if e.get("kcal"):
+        bits.append("%d kcal" % e["kcal"])
+    if e.get("kg"):
+        bits.append("%s kg" % e["kg"])
+    verb = "updated" if out.get("updated") else "logged"
+    return verb + " " + " ".join(str(b) for b in bits) + (" — " + e["text"] if e.get("text") else "")
 
 
 def _tool_day(args, **_):
@@ -764,12 +850,14 @@ class VipaAdapter(BasePlatformAdapter):
                         self._send(400, {"error": "kind must be one of " + "|".join(KINDS)})
                         return
                     try:
-                        entry = log_entry(kind, (body.get("text") or "").strip(),
-                                          body.get("kcal"), body.get("kg"), body.get("ts"))
+                        out = log_entry(kind, (body.get("text") or "").strip(),
+                                        body.get("kcal"), body.get("kg"), body.get("ts"),
+                                        action=(body.get("action") or "add"),
+                                        entry_id=(body.get("id") or None))
                     except Exception as e:
                         self._send(400, {"error": str(e)})
                         return
-                    self._send(200, {"ok": True, "entry": entry})
+                    self._send(200, dict({"ok": True}, **out))
                     return
 
                 if path == "/api/rotate":
@@ -967,11 +1055,21 @@ def register(ctx):
         schema={
             "name": "vipa_log",
             "description": ("Record what the user's body reports today: weight, a meal with "
-                            "estimated kcal, mood, sleep, steps, or another health note. "
-                            "Call it in the same turn the user tells you; do not promise it."),
+                            "estimated kcal, mood, sleep, steps. Call it in the same turn the "
+                            "user tells you; do not promise it.\n"
+                            "The diary holds the body, never a note about the recording: to fix "
+                            "a mistake pass action=update with the entry id, to remove one pass "
+                            "action=delete. Never write 'correction' entries.\n"
+                            "Write text in the user's own language, short: 'りんご半分', 'おかき2枚'. "
+                            "One entry per thing eaten — when the user means a second portion of "
+                            "the same thing, update the existing entry (2枚), do not add a "
+                            "duplicate line."),
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "action": {"type": "string", "enum": ["add", "update", "delete"],
+                               "description": "add (default), update or delete by id"},
+                    "id": {"type": "string", "description": "entry id, for update/delete"},
                     "kind": {"type": "string", "enum": list(KINDS)},
                     "text": {"type": "string", "description": "what was eaten / how it felt"},
                     "kcal": {"type": "number", "description": "estimated calories, meals only"},

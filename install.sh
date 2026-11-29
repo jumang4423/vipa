@@ -187,6 +187,40 @@ else
   say "web search: skipped (uv or the gateway venv not found)"
 fi
 
+# 3g. calendar. A one-minute cache of the user's iCal feed, and a line 30 minutes before
+# each event. Needs VIPA_ICS_URL (the calendar's secret iCal address) in .env — nothing else.
+if grep -q '^VIPA_ICS_URL=.' "$ENV" 2>/dev/null; then
+  if [ -n "${PYV:-}" ]; then
+    LP="$HOME/Library/LaunchAgents/ai.vipa.calendar.plist"
+    mkdir -p "$HOME/Library/LaunchAgents"
+    cat > "$LP" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>ai.vipa.calendar</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$PYV</string>
+    <string>$H/plugins/vipa/ical.py</string>
+  </array>
+  <key>StartInterval</key><integer>60</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>$H/logs/vipa-calendar.log</string>
+  <key>StandardErrorPath</key><string>$H/logs/vipa-calendar.log</string>
+</dict>
+</plist>
+PLIST
+    launchctl bootout "gui/$(id -u)/ai.vipa.calendar" 2>/dev/null || true
+    launchctl bootstrap "gui/$(id -u)" "$LP" 2>/dev/null || true
+    say "calendar: cache every 60s, one line 30 minutes before each event"
+  else
+    say "calendar: skipped (no gateway venv found)"
+  fi
+else
+  say "calendar: skipped (set VIPA_ICS_URL in $ENV to enable)"
+fi
+
 # ---------------------------------------------------------------- 4. gateway
 # Restarting is NOT done here on purpose: Hermes refuses to run, from inside a gateway
 # session, any command that could stop the gateway — and that judgement covers this script

@@ -297,6 +297,36 @@ agent:
   disabled_toolsets: [browser]
 ```
 
+## Calendar, fast
+
+Reading Google Calendar through a browser takes 10-30 s and breaks whenever the UI moves.
+The phone should never wait for that, so the machine keeps a cache and the phone reads it:
+
+```
+iCal feed (secret address) --60s--> ~/.hermes/vipa/now.json --/api/now--> the phone
+                                         |
+                                         +--> one line 30 minutes before each event
+```
+
+- `VIPA_ICS_URL` in `~/.hermes/.env` — the calendar's **secret iCal address**
+  (Google Calendar → Settings → *that calendar* → "Secret address in iCal format").
+  It is a secret: never put it in this repository.
+- `hermes-plugin/vipa/ical.py` does the fetch (conditional GET: a few hundred bytes when the
+  feed is unchanged), expands `RRULE` recurrences with `dateutil`, writes `now.json`, and
+  pushes `15:24 歯医者（30分前） 駅前` when an event is 25-35 minutes away. A ledger
+  (`~/.hermes/vipa/notified.json`) keeps each event from being announced twice.
+- `GET /api/now` returns the cache. `GET /api/schedule` merges today's events into the fixed
+  routine, so the Switch screen shows commitments and discipline in one list.
+- `vipa_now` is the agent's tool for it: "what's next" answers in milliseconds, without a
+  browser.
+
+`install.sh` sets the launchd job (`ai.vipa.calendar`, every 60 s) when the URL is present.
+The venv needs `python-dateutil` (`uv pip install --python <venv> python-dateutil`).
+
+Known limits: all-day events are skipped for notifications; an event that is moved inside the
+25-35 minute window can be announced twice; a `RECURRENCE-ID` override and its instance can
+both appear (deduped by uid+start).
+
 ## Scheduled notifications
 
 A cron job is a fresh agent run, and the shared cron prompt gives it an exit: *"if there is

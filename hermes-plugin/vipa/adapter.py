@@ -265,6 +265,23 @@ def _write_day(day, data):
     os.replace(tmp, path)
 
 
+def now_events(days=1):
+    """The calendar cache written every minute by ical.py. No network, no browser."""
+    import datetime
+    try:
+        with open(os.path.join(os.path.expanduser("~/.hermes"), "vipa", "now.json"),
+                  encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception as e:
+        log.debug("vipa: now.json: %s", e)
+        return {"updated": None, "events": []}
+    horizon = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))) \
+        + datetime.timedelta(days=days)
+    keep = [e for e in data.get("events", [])
+            if e.get("start") and e["start"][:19] <= horizon.isoformat()[:19]]
+    return {"updated": data.get("updated"), "events": keep}
+
+
 def weights(n=30):
     out = []
     try:
@@ -312,6 +329,36 @@ def _tool_log(args, **_):
         bits.append("%s kg" % e["kg"])
     verb = "updated" if out.get("updated") else "logged"
     return verb + " " + " ".join(str(b) for b in bits) + (" — " + e["text"] if e.get("text") else "")
+
+
+def _tool_now(args, **_):
+    """vipa_now: the calendar cache, formatted for a 26-character line."""
+    import datetime
+    days = args.get("days") or 1
+    try:
+        days = max(1, min(int(days), 30))
+    except Exception:
+        days = 1
+    data = now_events(days)
+    if not data["events"]:
+        return "no events cached (run ical.py, or the feed is empty)"
+    now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
+    lines = []
+    for e in data["events"][:20]:
+        try:
+            start = datetime.datetime.fromisoformat(e["start"])
+        except Exception:
+            continue
+        mins = int((start - now).total_seconds() // 60)
+        when = start.strftime("%m/%d %H:%M") if start.date() != now.date() else start.strftime("%H:%M")
+        tail = ""
+        if e.get("location"):
+            tail = " @ " + e["location"][:20]
+        rel = ""
+        if 0 <= mins < 24 * 60:
+            rel = "（%d分後）" % mins if mins < 120 else "（%d時間後）" % (mins // 60)
+        lines.append("%s %s%s%s" % (when, e.get("summary") or "予定", tail, rel))
+    return "\n".join(lines)
 
 
 def _tool_day(args, **_):
@@ -605,6 +652,14 @@ class VipaAdapter(BasePlatformAdapter):
             log.warning("vipa: schedule.json: %s", e)
             data = {"items": [], "note": ""}
         items = [i for i in data.get("items", []) if i.get("at") and i.get("title")]
+        # the calendar's commitments for today join the fixed routine, in time order
+        import datetime
+        today = datetime.datetime.now().strftime("%Y-%m-%d")
+        for e in now_events(1)["events"]:
+            if not e.get("start", "").startswith(today) or e.get("all_day"):
+                continue
+            items.append({"at": e["start"][11:16], "title": e.get("summary") or "予定",
+                          "note": e.get("location") or "", "cal": True})
         items.sort(key=lambda i: i["at"])
         return {"items": items, "note": data.get("note", ""), "ts": int(time.time() * 1000)}
 
@@ -768,6 +823,8 @@ class VipaAdapter(BasePlatformAdapter):
                             except ValueError:
                                 pass
                     self._send(200, {"weights": weights(n)})
+                elif path == "/api/now":
+                    self._send(200, now_events())
                 elif path == "/api/schedule":
                     self._send(200, adapter._schedule())
                 elif path == "/api/wait":
@@ -1100,6 +1157,26 @@ def register(ctx):
         },
         handler=_tool_day,
         emoji="\U0001f4c4",
+    )
+
+    ctx.register_tool(
+        name="vipa_now",
+        toolset="hermes-vipa",
+        schema={
+            "name": "vipa_now",
+            "description": ("The calendar, already fetched: the next events with times, places and "
+                            "how many minutes away. Read it instead of opening a browser — it is "
+                            "refreshed every minute on the machine, so answering is instant. Use it "
+                            "for 'what's next', 'what's today', or before promising anything."),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "days": {"type": "number", "description": "how far ahead, default 1"},
+                },
+            },
+        },
+        handler=_tool_now,
+        emoji="\U0001f4c5",
     )
 
     ctx.register_tool(

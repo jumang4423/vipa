@@ -411,10 +411,10 @@ Verified both ways on the handset with ngrok suspended (`kill -STOP`, which keep
 but the agent frozen — the harsher case):
 
 ```
-16:30:33  base -> http://192.168.2.101:8099 (lan fallback)   hold 120 s
+16:30:33  base -> http://192.168.1.100:8099 (lan fallback)   hold 120 s
 16:30:43  tunnel resumed on the Mac
 16:32:39  hold done
-16:32:40  base -> https://stipulate-clad-online.ngrok-free.dev (tunnel)   hold 240 s
+16:32:40  base -> https://YOUR-NAME.ngrok-free.dev (tunnel)   hold 240 s
 ```
 
 A push arrived in 2 s while it was on the fallback. Nothing was touched on the phone. The
@@ -448,7 +448,7 @@ while charging. The held request then dies silently: DNS stops resolving, every 
 `UnknownHostException`, and the phone looks offline until something wakes it.
 
 ```
-11-26 20:19:18 wait FAIL UnknownHostException: ... "stipulate-clad-online.ngrok-free.dev"
+11-26 20:19:18 wait FAIL UnknownHostException: ... "YOUR-NAME.ngrok-free.dev"
 11-26 20:27:48 wait FAIL ... retry in 80000ms
 11-26 20:33:13 notified: 20:30 Shower        <- three minutes late
 ```

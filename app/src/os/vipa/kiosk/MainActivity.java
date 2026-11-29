@@ -43,9 +43,9 @@ public class MainActivity extends Activity {
     // The tunnel (/sdcard/vipa.url, the ngrok URL) is the only normal entrance: it works at
     // home and outside, so a SIM changes nothing. The local address is a *fallback* for when
     // ngrok is down, and the app returns to the tunnel as soon as it answers again.
-    private static final String DEFAULT_URL = "http://192.168.2.101:8099";
+    private static final String DEFAULT_URL = "http://127.0.0.1:8099";
     public static volatile String REMOTE = DEFAULT_URL;
-    public static volatile String SERVER = "http://192.168.2.101:8099";
+    public static volatile String SERVER = "http://127.0.0.1:8099";
     public static volatile boolean onLan = false;
     private static MainActivity inst = null;
     private static android.content.Context sCtx = null;

@@ -151,11 +151,21 @@ final class Box {
                     .setWhen(System.currentTimeMillis());
             android.net.Uri snd = notificationSound();
             if (snd != null) nb.setSound(snd);
+            // The notification asks for the same pattern; the direct call below is what actually
+            // runs on this handset, since the system only vibrates for notifications when its
+            // own "vibrate on notification" setting is on.
+            long[] buzz = {0, 450, 180, 450, 180, 450};
+            nb.setVibrate(buzz);
             nm.notify(3000, nb.build());
 
             android.os.Vibrator v =
                     (android.os.Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
-            if (v != null) v.vibrate(400);
+            if (v != null) {
+                v.vibrate(buzz, -1);
+                Log.i(TAG, "vibrate " + buzz.length + " pulses");
+            } else {
+                Log.i(TAG, "vibrate: no vibrator service");
+            }
             Log.i(TAG, "notified: " + one);
         } catch (Throwable t) {
             Log.i(TAG, "notify FAIL " + t);

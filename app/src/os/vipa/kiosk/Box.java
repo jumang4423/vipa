@@ -154,7 +154,7 @@ final class Box {
             // The notification asks for the same pattern; the direct call below is what actually
             // runs on this handset, since the system only vibrates for notifications when its
             // own "vibrate on notification" setting is on.
-            long[] buzz = {0, 450, 180, 450, 180, 450};
+            long[] buzz = {0, 450};          // one pulse, once
             nb.setVibrate(buzz);
             nm.notify(3000, nb.build());
 
@@ -162,7 +162,7 @@ final class Box {
                     (android.os.Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
             if (v != null) {
                 v.vibrate(buzz, -1);
-                Log.i(TAG, "vibrate " + buzz.length + " pulses");
+                Log.i(TAG, "vibrate once (" + buzz[1] + "ms)");
             } else {
                 Log.i(TAG, "vibrate: no vibrator service");
             }

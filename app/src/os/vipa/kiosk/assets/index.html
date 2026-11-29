@@ -133,6 +133,11 @@
     font-size:13px;font-weight:600;letter-spacing:.1em;vertical-align:middle;
     color:#0d0d0d;background:#f2f2f2;border-radius:5px}
   .sched .it .no{font-size:12px;color:#8a8a8a;margin-top:1px}
+  .sched .it.cal{background:#1a73e8;border-top-color:#1a73e8;border-radius:5px;
+    margin:3px 0;padding:4px 6px}
+  .sched .it.cal .t{color:#dbe8ff}
+  .sched .it.cal .ti{color:#fff}
+  .sched .it.cal .no{color:#dbe8ff}
   .sched .it.cur .ti{color:#fff}
   .sched .it.cur .t{color:#d0d0d0}
 
@@ -449,7 +454,7 @@ function renderSchedule() {
 
   for (var i = 0; i < items.length; i++) {
     var el = document.createElement('div');
-    el.className = 'it' + (i === cur ? ' cur' : '');
+    el.className = 'it' + (items[i].cal ? ' cal' : '') + (i === cur ? ' cur' : '');
     var t = document.createElement('div'); t.className = 't'; t.textContent = items[i].at;
     var b = document.createElement('div'); b.className = 'sb';
     var ti = document.createElement('div'); ti.className = 'ti';
@@ -495,7 +500,7 @@ function applyView() {
   threadEl.style.display = view === 0 ? 'flex' : 'none';
   schedEl.className = schedOn ? 'sched on' : 'sched';
   healthEl.className = healthOn ? 'health on' : 'health';
-  if (schedOn) { renderSchedule(); if (!sched) loadSchedule(); }
+  if (schedOn) { renderSchedule(); loadSchedule(); }   // always refetch: the day changes
   if (healthOn) { renderHealth(); loadDay(); }
   if (view === 0) bottom();
 }
@@ -596,7 +601,7 @@ function nextPage() {
 
 window.addEventListener('load', function () {
   poll();
-  setInterval(function () { if (schedOn) renderSchedule(); }, 30000);
+  setInterval(function () { if (schedOn) loadSchedule(); }, 30000);
 });
 </script>
 

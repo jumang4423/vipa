@@ -303,7 +303,7 @@ Reading Google Calendar through a browser takes 10-30 s and breaks whenever the 
 The phone should never wait for that, so the machine keeps a cache and the phone reads it:
 
 ```
-iCal feed (secret address) --60s--> ~/.hermes/vipa/now.json --/api/now--> the phone
+iCal feed (secret address) --fetch every 10 min, gzip--> ~/.hermes/vipa/now.json --/api/now--> the phone
                                          |
                                          +--> one line 30 minutes before each event
 ```
@@ -311,8 +311,11 @@ iCal feed (secret address) --60s--> ~/.hermes/vipa/now.json --/api/now--> the ph
 - `VIPA_ICS_URL` in `~/.hermes/.env` — the calendar's **secret iCal address**
   (Google Calendar → Settings → *that calendar* → "Secret address in iCal format").
   It is a secret: never put it in this repository.
-- `hermes-plugin/vipa/ical.py` does the fetch (conditional GET: a few hundred bytes when the
-  feed is unchanged), expands `RRULE` recurrences with `dateutil`, writes `now.json`, and
+- `hermes-plugin/vipa/ical.py` does the fetch. Google's secret address answers `200` with
+  `no-store` and no `ETag`/`Last-Modified`, so a conditional GET never saves a byte — what
+  saves data is gzip (**420 KB → 68 KB**) and not asking every minute. It compresses, fetches
+  at most once per `VIPA_ICS_MIN_INTERVAL` seconds (default 600), expands `RRULE` and
+  `RECURRENCE-ID` overrides with `dateutil`, writes `now.json`, and
   pushes `15:24 歯医者（30分前） 駅前` when an event is 25-35 minutes away. A ledger
   (`~/.hermes/vipa/notified.json`) keeps each event from being announced twice.
 - `GET /api/now` returns the cache. `GET /api/schedule` merges today's events into the fixed
@@ -321,6 +324,9 @@ iCal feed (secret address) --60s--> ~/.hermes/vipa/now.json --/api/now--> the ph
   browser.
 
 `install.sh` sets the launchd job (`ai.vipa.calendar`, every 60 s) when the URL is present.
+The job runs every minute but only touches the network every `VIPA_ICS_MIN_INTERVAL` seconds,
+so the calendar costs roughly 10 MB/day instead of 600 MB — which matters on a metered or
+128 kbps connection. Set it to `0` to fetch every run, or `900` to fetch every 15 minutes.
 The venv needs `python-dateutil` (`uv pip install --python <venv> python-dateutil`).
 
 Known limits: all-day events are skipped for notifications; an event that is moved inside the

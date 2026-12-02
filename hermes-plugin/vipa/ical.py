@@ -15,6 +15,7 @@ never written into this repository.
 from __future__ import annotations
 
 import datetime as dt
+import gzip
 import json
 import os
 import re
@@ -175,29 +176,63 @@ def expand(events: list[dict], start: dt.datetime, end: dt.datetime) -> list[dic
 
 # ---------------------------------------------------------------- io
 
-def fetch_ics(url: str, timeout: int = 15) -> str | None:
-    """Conditional GET: unchanged feeds cost a 304."""
-    stamp = os.path.join(HOME, "vipa", "ical.stamp")
+FETCH_STAMP = os.path.join(HOME, "vipa", "ical.stamp")
+ICAL_CACHE = os.path.join(HOME, "vipa", "ical.ics")
+
+# Google's secret iCal address answers 200 with `no-store` and no ETag/Last-Modified,
+# so a conditional GET can never save a byte. What does help is gzip (420KB -> 68KB)
+# and simply asking less often. On 128kbps that difference is ~600MB/day vs ~10MB/day.
+GZIP_OK = True
+
+
+def fetch_ics(url: str, timeout: int = 30) -> str | None:
+    """Full GET. gzip when offered; None when the feed is unchanged or unreachable."""
+    global GZIP_OK
     headers = {"User-Agent": "vipa/1.0"}
-    mtime = os.path.getmtime(stamp) if os.path.exists(stamp) else None
-    if mtime:
-        headers["If-Modified-Since"] = dt.datetime.fromtimestamp(mtime, dt.timezone.utc) \
-            .strftime("%a, %d %b %Y %H:%M:%S GMT")
+    if GZIP_OK:
+        headers["Accept-Encoding"] = "gzip"
     req = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            body = r.read().decode("utf-8", "replace")
+            raw = r.read()
+            enc = (r.headers.get("Content-Encoding") or "").lower()
     except urllib.error.HTTPError as e:
         if e.code == 304:
             return None
         raise
-    os.makedirs(os.path.dirname(stamp), mode=0o700, exist_ok=True)
-    with open(stamp, "w") as f:
+
+    if enc == "gzip" and GZIP_OK:
+        try:
+            body = gzip.decompress(raw).decode("utf-8", "replace")
+        except OSError:
+            GZIP_OK = False
+            raise
+    else:
+        body = raw.decode("utf-8", "replace")
+
+    print("ical: fetched %d bytes%s" % (len(raw), " (gzip)" if enc == "gzip" else ""))
+
+    os.makedirs(os.path.dirname(FETCH_STAMP), mode=0o700, exist_ok=True)
+    with open(FETCH_STAMP, "w") as f:
         f.write(str(int(dt.datetime.now().timestamp())))
-    with open(os.path.join(HOME, "vipa", "ical.ics"), "w", encoding="utf-8") as f:
+    with open(ICAL_CACHE, "w", encoding="utf-8") as f:
         f.write(body)
         os.chmod(f.name, 0o600)
     return body
+
+
+def fetch_due() -> bool:
+    """Only hit the network every VIPA_ICS_MIN_INTERVAL seconds (default 10 min)."""
+    try:
+        every = int(_env("VIPA_ICS_MIN_INTERVAL") or 600)
+    except ValueError:
+        every = 600
+    if every <= 0:
+        return True
+    try:
+        return (dt.datetime.now().timestamp() - os.path.getmtime(FETCH_STAMP)) >= every
+    except OSError:
+        return True
 
 
 def write_cache(events: list[dict]) -> None:
@@ -270,13 +305,21 @@ def main() -> int:
     if not url:
         print("VIPA_ICS_URL is not set (~/.hermes/.env)", file=sys.stderr)
         return 2
-    try:
-        body = fetch_ics(url)
-        if body is None:
-            body = open(os.path.join(HOME, "vipa", "ical.ics"), encoding="utf-8").read()
-    except Exception as e:
-        print("fetch failed: %s" % e, file=sys.stderr)
-        return 1
+
+    body = None
+    if fetch_due():
+        try:
+            body = fetch_ics(url)
+        except Exception as e:
+            print("fetch failed: %s" % e, file=sys.stderr)
+
+    if body is None:
+        try:
+            body = open(ICAL_CACHE, encoding="utf-8").read()
+        except OSError as e:
+            print("no cached feed: %s" % e, file=sys.stderr)
+            return 1
+
     events = parse_events(body)
     write_cache(events)
     maybe_notify(events)

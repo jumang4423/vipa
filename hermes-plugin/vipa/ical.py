@@ -121,19 +121,35 @@ def parse_events(text: str) -> list[dict]:
             cur["uid"] = value.strip()
         elif name == "RRULE":
             cur["rrule"] = value.strip()
+        elif name == "STATUS":
+            cur["status"] = value.strip().upper()
         elif name == "EXDATE":
-            d, _ = _when(params, value.split(",")[0])
-            if d:
-                cur.setdefault("exdate", []).append(d)
+            for part in value.split(","):
+                d, _ = _when(params, part)
+                if d:
+                    cur.setdefault("exdate", []).append(d)
         elif name == "RECURRENCE-ID":
-            cur["recurrence_id"] = value
+            d, _ = _when(params, value)
+            if d:
+                cur["recurrence_id"] = d
     return events
 
 
 def expand(events: list[dict], start: dt.datetime, end: dt.datetime) -> list[dict]:
     """Instances that overlap [start, end], recurrences expanded."""
+    # A single occurrence that was moved arrives as its own VEVENT whose RECURRENCE-ID
+    # names the occurrence it replaces; a deleted one arrives with STATUS:CANCELLED.
+    # Neither may be re-created by the master's RRULE expansion, so an edited instance
+    # shows up once, at its new time, and a cancelled one not at all.
+    overridden = set()
+    for e in events:
+        if e.get("recurrence_id") and e.get("uid"):
+            overridden.add((e["uid"], e["recurrence_id"]))
+
     out = []
     for e in events:
+        if e.get("status") == "CANCELLED":
+            continue
         s = e["start"]
         dur = (e.get("end") or s) - s
         if not e.get("rrule"):
@@ -146,6 +162,8 @@ def expand(events: list[dict], start: dt.datetime, end: dt.datetime) -> list[dic
             skip = set(e.get("exdate") or [])
             for occ in rule.between(start - dur, end, inc=True):
                 if occ in skip:
+                    continue
+                if (e.get("uid"), occ) in overridden:
                     continue
                 if occ < end and occ + dur > start:
                     out.append(dict(e, start=occ, end=occ + dur, recurrence_id=occ.isoformat()))

@@ -401,7 +401,7 @@ to say:
 
 | | |
 |---|---|
-| screen on | the page holds `GET /api/wait?since=N&timeout=60` |
+| screen on | the page holds `GET /api/wait?since=N&timeout=240` |
 | screen off | a Java thread (`Waiter.java`) holds the same call with `timeout=240` |
 | safety net | an alarm every 5 min on battery (60 s charging) that does **no network** while the waiter is healthy — it exists only to restart it after a process kill |
 

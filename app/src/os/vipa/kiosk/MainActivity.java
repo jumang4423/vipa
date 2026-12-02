@@ -365,11 +365,11 @@ public class MainActivity extends Activity {
 
     /** How long one request may be held: ngrok cuts a request at 5 minutes. */
     static int holdSeconds() {
-        return fastMode() ? 5 : 60;
+        return fastMode() ? 5 : 240;
     }
 
     static int pageHoldSeconds() {
-        return fastMode() ? 5 : 60;
+        return fastMode() ? 5 : 240;
     }
 
     static boolean isAwake() {

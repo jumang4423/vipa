@@ -182,7 +182,7 @@ var API = (function () {
   return m ? decodeURIComponent(m[1]) : 'http://127.0.0.1:8099';
 })();
 
-var POLL_HOLD = 60;      // seconds the server may keep the request open
+var POLL_HOLD = 240;     // seconds the server may keep the request open
 
 var thread = document.getElementById('thread');
 var typing = document.getElementById('typing');

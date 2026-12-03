@@ -140,6 +140,12 @@
   .sched .it.cal .no{color:#dbe8ff}
   .sched .it.cur .ti{color:#fff}
   .sched .it.cur .t{color:#d0d0d0}
+  /* the item you are in is the only one that gets bigger */
+  .sched .it.cur{padding:7px 0}
+  .sched .it.cur .ti{font-size:25px;font-weight:600;line-height:1.15}
+  .sched .it.cur .t{font-size:14px;color:#e0e0e0;padding-top:7px}
+  .sched .it.cur .no{font-size:13px;color:#cfcfcf}
+  .sched .it.cur .chip{font-size:12px;padding:4px 10px}
 
 </style>
 </head>
@@ -153,8 +159,6 @@
   </div>
 
   <div class="sched" id="sched">
-    <div class="now" id="now-title">&nbsp;</div>
-    <div class="nowat" id="now-at"></div>
     <div class="date" id="sched-date"></div>
     <div class="axis" id="axis"><div class="line"></div><div class="dot" id="dot"></div></div>
     <div class="ticks" id="ticks"></div>
@@ -441,16 +445,19 @@ function renderSchedule() {
   var items = (sched && sched.items) || [];
   var list = document.getElementById('sched-list');
   list.innerHTML = '';
-  document.getElementById('now-title').textContent = items.length ? '' : 'No schedule';
-  document.getElementById('now-at').textContent = items.length ? '' : 'offline?';
 
   if (!items.length) {
+    var off = document.createElement('div');
+    off.className = 'it';
+    var ob = document.createElement('div'); ob.className = 'sb';
+    var oti = document.createElement('div'); oti.className = 'ti';
+    oti.style.fontSize = '15px'; oti.style.color = '#8a8a8a';
+    oti.textContent = 'No schedule';
+    ob.appendChild(oti); off.appendChild(ob); list.appendChild(off);
     return;
   }
 
   var cur = currentIndex(items, now);
-  document.getElementById('now-title').textContent = items[cur].title;
-  document.getElementById('now-at').textContent = items[cur].at;
 
   for (var i = 0; i < items.length; i++) {
     var el = document.createElement('div');

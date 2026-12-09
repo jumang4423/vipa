@@ -1,6 +1,7 @@
 package os.vipa.kiosk;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.util.Log;
@@ -67,7 +68,17 @@ public class MainActivity extends Activity {
     public static volatile boolean visible = false;
 
     private MediaRecorderHolder rec = new MediaRecorderHolder();
-    private android.net.wifi.WifiManager.WifiLock wifiLock = null;
+    private static android.net.wifi.WifiManager.WifiLock wifiLock = null;
+    private static boolean wifiLockHeld = false;
+
+    // A voice note is a sentence, not a recording session: half an hour of forgotten microphone
+    // is battery, privacy and a 5 MB upload. Ten minutes is the ceiling, and closing the phone
+    // (the screen going away) aborts rather than sends — a fragment captured in a pocket is not
+    // what the user meant to say.
+    private static final long REC_MAX_MS = 10 * 60 * 1000L;
+    private final Runnable recLimit = new Runnable() {
+        public void run() { abortVoice("10min"); }
+    };
 
     @Override
     protected void onCreate(Bundle b) {
@@ -177,6 +188,7 @@ public class MainActivity extends Activity {
         holdWifi();
         watchNetwork();
         Waiter.ensure(this);
+        startKeepAlive();
         schedulePoll();
     }
 
@@ -211,17 +223,61 @@ public class MainActivity extends Activity {
     }
 
     /** A WifiLock keeps the radio associated while the screen is off; without it the station
-     *  sleeps, DNS stops resolving and every retry fails until something wakes the phone. */
+     *  sleeps, DNS stops resolving and every retry fails until something wakes the phone.
+     *  It is only worth holding while an AP is actually connected: held with no AP it keeps the
+     *  Wi-Fi radio awake and scanning for hours (measured: 5 h of scans in one day), which cost
+     *  more battery than the messages it was protecting. */
     private void holdWifi() {
+        updateWifiLock(this);
+    }
+
+    /** A foreground service keeps the waiter (and this process) alive when the phone is folded:
+     *  the handset moves the task to back and kills it, and the 5-minute alarm then restarts the
+     *  whole app — a cold WebView reload and a fresh TLS handshake each time (measured: 24 starts
+     *  in one day). The service has no UI; its notification is the price Android 5.1 charges. */
+    private void startKeepAlive() {
         try {
-            android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager)
-                    getSystemService(WIFI_SERVICE);
-            wifiLock = wm.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL, "vipa:wait");
-            wifiLock.setReferenceCounted(false);
-            wifiLock.acquire();
-            Log.i(TAG, "wifi lock held");
+            startService(new Intent(this, KeepAliveService.class));
         } catch (Throwable t) {
-            Log.i(TAG, "wifi lock FAIL " + t);
+            Log.i(TAG, "keepalive FAIL " + t);
+        }
+    }
+
+    private static boolean wifiConnected(android.content.Context ctx) {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+                    ctx.getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
+            android.net.NetworkInfo ni = cm.getNetworkInfo(android.net.ConnectivityManager.TYPE_WIFI);
+            return ni != null && ni.isConnected();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Re-evaluate the lock from the current connectivity. Called by the network broadcast and
+     *  by the waiter before every hold, so a missed broadcast cannot leave it held with no AP. */
+    static synchronized void updateWifiLock(android.content.Context ctx) {
+        if (ctx == null) return;
+        try {
+            if (wifiLock == null) {
+                android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager)
+                        ctx.getSystemService(android.content.Context.WIFI_SERVICE);
+                if (wm == null) return;
+                wifiLock = wm.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL, "vipa:wait");
+                wifiLock.setReferenceCounted(false);
+            }
+            boolean connected = wifiConnected(ctx);
+            if (connected && !wifiLockHeld) {
+                wifiLock.acquire();
+                wifiLockHeld = true;
+                Log.i(TAG, "wifi lock held (connected)");
+            } else if (!connected && wifiLockHeld) {
+                wifiLock.release();
+                wifiLockHeld = false;
+                Log.i(TAG, "wifi lock released (no AP)");
+            }
+        } catch (Throwable t) {
+            Log.i(TAG, "wifi lock update FAIL " + t);
         }
     }
 
@@ -232,6 +288,7 @@ public class MainActivity extends Activity {
                 @Override
                 public void onReceive(android.content.Context c, android.content.Intent i) {
                     Log.i(TAG, "network changed: " + i.getExtras());
+                    updateWifiLock(c);
                     Waiter.wake();
                     if (web != null) handler.post(new Runnable() {
                         public void run() { web.loadUrl("javascript:try{pollForce()}catch(e){}"); }
@@ -330,12 +387,17 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (rec.recording) abortVoice("destroy");
         if (inst == this) inst = null;
         super.onDestroy();
     }
 
     @Override
     protected void onPause() {
+        // The phone was closed, the power key pressed, or another window took the screen: the
+        // microphone must not keep running. Abort before pausing the WebView so the page can
+        // drop its recording state.
+        abortVoice("pause");
         visible = false;
         // The WebView keeps its timers running while the screen is off, so the page would keep
         // polling and mark messages as "seen" that nobody saw — and the notification never fires.
@@ -732,12 +794,19 @@ public class MainActivity extends Activity {
         try {
             File f = recFile();
             if (f.exists()) f.delete();
+            handler.removeCallbacks(recLimit);
             rec.start(f);
+            // The handset's screen timeout is 10 s. A dictation is often longer, and the screen
+            // timing out must not count as "the phone was closed" and abort the take.
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            handler.postDelayed(recLimit, REC_MAX_MS);
             setSk(0, "■ Stop");
             web.loadUrl("javascript:showRecording()");
             Log.i(TAG, "rec start");
         } catch (Throwable t) {
             Log.i(TAG, "rec FAIL " + t);
+            handler.removeCallbacks(recLimit);
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             rec.release();
             setSk(0, "Voice");
             web.loadUrl("javascript:hideRecording()");
@@ -745,6 +814,8 @@ public class MainActivity extends Activity {
     }
 
     private void stopVoice() {
+        handler.removeCallbacks(recLimit);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setSk(0, "Voice");
         web.loadUrl("javascript:hideRecording()");
         web.loadUrl("javascript:showTyping()");
@@ -760,6 +831,32 @@ public class MainActivity extends Activity {
                 Log.i(TAG, "rec size=" + f.length());
                 if (f.length() < 2000) return;
                 upload(f);
+            }
+        }).start();
+    }
+
+    /** Stop the microphone and throw the take away: the phone was closed or the limit hit. */
+    private void abortVoice(final String why) {
+        handler.removeCallbacks(recLimit);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (!rec.recording) return;
+        rec.recording = false;          // claim it now; the recorder is stopped off the UI thread
+        Log.i(TAG, "rec abort " + why);
+        setSk(0, "Voice");
+        try {
+            web.loadUrl("javascript:hideRecording()");
+        } catch (Throwable ignored) {}
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    rec.stop();
+                } catch (Throwable t) {
+                    Log.i(TAG, "rec abort stop FAIL " + t);
+                }
+                try {
+                    File f = recFile();
+                    if (f.exists()) f.delete();
+                } catch (Throwable ignored) {}
             }
         }).start();
     }

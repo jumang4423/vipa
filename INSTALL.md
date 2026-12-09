@@ -73,6 +73,11 @@ Relay those lines only. Do not summarise diffs, do not list what was copied.
 Inbound is acknowledged with `202` immediately; turns run on a serial queue. There is no
 push channel: the phone has no GMS.
 
+A take ends when Voice is pressed again. Two other things end it: **closing the phone**
+(the screen going away pauses the activity) aborts the take without sending, and a take is
+**capped at ten minutes**. The display is kept awake while recording — the handset's screen
+timeout is 10 s, and it must not be mistaken for closing the phone.
+
 ## The routine screen
 
 `hermes-plugin/vipa/schedule.json` is the day shown by the right soft key (Switch). Edit it and
@@ -421,6 +426,21 @@ reached `notify()` in **1 second**, and the next request was already open again
 Why this works at all: **Android 5.1 has no Doze.** An incoming packet on an established TCP
 connection wakes the app, so a held request is a real push channel. On 6.0+ this would need
 exemptions.
+
+Two handset behaviours protect that channel (measured 2026-12: 84% in 28 h, traced to them):
+
+- **A foreground service** (`KeepAliveService`) keeps the waiter alive when the phone is folded.
+  Otherwise the handset moves the task to back and kills the process, and the 5-minute alarm
+  restarts the whole app — a cold WebView reload and a fresh TLS handshake each time (24 starts
+  in one day). Android 5.1 requires a notification for a foreground service; it is empty and the
+  kiosk is fullscreen, so it is only visible in the shade.
+- **The Wi-Fi lock is held only while an AP is connected.** Held with no AP it keeps the Wi-Fi
+  radio awake and scanning (5 h of scans in that 28 h sample). The waiter re-checks connectivity
+  before every hold, so a missed broadcast cannot leave it held.
+
+On cellular the 240 s redial is the remaining cost: each one wakes the modem, so a day on LTE
+drains far faster than a day on Wi-Fi. That is the price of instant delivery on a phone with no
+push service — not something the client can remove without a longer hold.
 
 ### Three things that will silently break it
 

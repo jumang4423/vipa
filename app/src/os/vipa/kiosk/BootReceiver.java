@@ -17,6 +17,10 @@ public class BootReceiver extends BroadcastReceiver {
         } catch (Throwable ignored) {
         }
         try {
+            c.startService(new Intent(c, KeepAliveService.class));
+        } catch (Throwable ignored) {
+        }
+        try {
             AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
             Intent pi = new Intent(c, PollReceiver.class);
             PendingIntent p = PendingIntent.getBroadcast(c, 0, pi, 0);

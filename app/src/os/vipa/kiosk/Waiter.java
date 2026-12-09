@@ -59,6 +59,8 @@ final class Waiter {
     private static void loop(Context app) {
         long backoff = 0;
         while (true) {
+            // A missed connectivity broadcast must not leave the Wi-Fi radio awake with no AP.
+            MainActivity.updateWifiLock(app);
             // While the page holds its own request, this one stands down: two requests a minute
             // doubles the traffic. If the page ever dies, STALE lets the alarm take over.
             // While running on the fallback, look for the tunnel once per hold so the phone

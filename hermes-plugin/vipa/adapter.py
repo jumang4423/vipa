@@ -659,7 +659,8 @@ class VipaAdapter(BasePlatformAdapter):
             if not e.get("start", "").startswith(today) or e.get("all_day"):
                 continue
             items.append({"at": e["start"][11:16], "title": e.get("summary") or "予定",
-                          "note": e.get("location") or "", "cal": True})
+                          "note": e.get("location") or "", "cal": True,
+                          "src": e.get("name") or "me"})
         items.sort(key=lambda i: i["at"])
         return {"items": items, "note": data.get("note", ""), "ts": int(time.time() * 1000)}
 

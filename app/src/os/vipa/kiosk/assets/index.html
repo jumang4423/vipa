@@ -138,6 +138,14 @@
   .sched .it.cal .t{color:#dbe8ff}
   .sched .it.cal .ti{color:#fff}
   .sched .it.cal .no{color:#dbe8ff}
+  /* a second calendar is orange, not blue: the row carries its calendar's name */
+  .sched .it.cal.src-kiei{background:#ff9100;border-top-color:#ff9100}
+  .sched .it.cal.src-kiei .t{color:#5c3100}
+  .sched .it.cal.src-kiei .ti{color:#191100}
+  .sched .it.cal.src-kiei .no{color:#4a2d00}
+  .sched .it.cal.src-kiei.cur .ti{color:#191100}
+  .sched .it.cal.src-kiei.cur .t{color:#5c3100}
+  .sched .it.cal.src-kiei.cur .no{color:#4a2d00}
   .sched .it.cur .ti{color:#fff}
   .sched .it.cur .t{color:#d0d0d0}
   /* the item you are in is the only one that gets bigger */
@@ -461,7 +469,9 @@ function renderSchedule() {
 
   for (var i = 0; i < items.length; i++) {
     var el = document.createElement('div');
-    el.className = 'it' + (items[i].cal ? ' cal' : '') + (i === cur ? ' cur' : '');
+    el.className = 'it' + (items[i].cal ? ' cal' : '')
+      + (items[i].cal && items[i].src ? ' src-' + String(items[i].src).replace(/[^a-z0-9_-]/gi, '') : '')
+      + (i === cur ? ' cur' : '');
     var t = document.createElement('div'); t.className = 't'; t.textContent = items[i].at;
     var b = document.createElement('div'); b.className = 'sb';
     var ti = document.createElement('div'); ti.className = 'ti';

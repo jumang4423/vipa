@@ -316,6 +316,16 @@ iCal feed (secret address) --fetch every 10 min, gzip--> ~/.hermes/vipa/now.json
 - `VIPA_ICS_URL` in `~/.hermes/.env` — the calendar's **secret iCal address**
   (Google Calendar → Settings → *that calendar* → "Secret address in iCal format").
   It is a secret: never put it in this repository.
+- A second account is a second address: `VIPA_ICS_URLS` takes several, comma- or
+  space-separated, and the phone sees them as one list (each feed keeps its own cache and
+  refresh stamp). Google's secret address only ever carries the one calendar it belongs to,
+  so a work calendar shared into the personal one still needs its own address — adding it in
+  the browser changes nothing for the phone.
+- `VIPA_ICS_NAMES` ("me,kiei") names each address, in the same order. The day screen colours a
+  calendar row by that name: `me` is the blue it always was, `kiei` is orange
+  (`.sched .it.cal.src-<name>` in `index.html`, so a third calendar needs one more rule). The
+  name travels with every event into `now.json`, and both calendars get the same 30-minute
+  line, because the notifier works on the merged list.
 - `hermes-plugin/vipa/ical.py` does the fetch. Google's secret address answers `200` with
   `no-store` and no `ETag`/`Last-Modified`, so a conditional GET never saves a byte — what
   saves data is gzip (**420 KB → 68 KB**) and not asking every minute. It compresses, fetches

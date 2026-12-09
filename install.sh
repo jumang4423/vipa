@@ -188,8 +188,9 @@ else
 fi
 
 # 3g. calendar. A one-minute cache of the user's iCal feed, and a line 30 minutes before
-# each event. Needs VIPA_ICS_URL (the calendar's secret iCal address) in .env — nothing else.
-if grep -q '^VIPA_ICS_URL=.' "$ENV" 2>/dev/null; then
+# each event. Needs VIPA_ICS_URL (or VIPA_ICS_URLS for several calendars) in .env — nothing
+# else.
+if grep -qE '^VIPA_ICS_URLS?=.' "$ENV" 2>/dev/null; then
   if [ -n "${PYV:-}" ]; then
     LP="$HOME/Library/LaunchAgents/ai.vipa.calendar.plist"
     mkdir -p "$HOME/Library/LaunchAgents"

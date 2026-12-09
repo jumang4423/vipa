@@ -370,6 +370,13 @@ sqlite3 ~/.hermes/cron/executions.db \
 `delivered` = it reached the box. `suppressed` = the agent answered `[SILENT]`.
 The run's exact output is kept in `~/.hermes/cron/output/<job_id>/`.
 
+A job that has to read the body (`vipa_day`) must be allowed the plugin's toolset:
+`enabled_toolsets: ["hermes-vipa"]`. The plugin also answers to the platform name `["vipa"]`,
+and current Hermes rewrites that name; without either, the job runs with no vipa tools at all
+and still records `ok` — the only symptom is a line on the phone like "couldn't read today's
+meal record". Set it where the job is created (the `cronjob` tool) or fix the stored job in
+`~/.hermes/cron/jobs.json`.
+
 The adapter also strips the cron wrapper (`Cronjob Response: …` / `(job_id: …)` / the
 "To stop or manage this job" footer) so the phone shows the message itself — otherwise the
 notification preview is the header.

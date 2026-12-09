@@ -1199,6 +1199,16 @@ def register(ctx):
         handler=_tool_days,
         emoji="\U0001f4c8",
     )
+    # The platform key is the obvious name for these tools, but they are registered under
+    # "hermes-vipa"; a cron job that says enabled_toolsets=["vipa"] would otherwise resolve to
+    # zero tools and run green with no way to read the body. Alias the platform name so both
+    # spellings work, even on a Hermes build that does not repair the name itself.
+    try:
+        from toolsets import create_custom_toolset
+        create_custom_toolset("vipa", "The KYF39 phone's tools (alias of hermes-vipa)",
+                              includes=["hermes-vipa"])
+    except Exception:
+        log.debug("vipa: could not register the 'vipa' toolset alias", exc_info=True)
     # Cron: `deliver=vipa` resolves the home channel from this env var.
     kwargs["cron_deliver_env_var"] = "VIPA_HOME_CHANNEL"
     kwargs["allowed_users_env"] = "VIPA_ALLOWED_USERS"

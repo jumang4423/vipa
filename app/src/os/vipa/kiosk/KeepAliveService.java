@@ -6,17 +6,7 @@ import android.content.Intent;
 import android.os.IBinder;
 import android.util.Log;
 
-/**
- * Keeps the process (and the held request) alive while the phone is folded.
- *
- * The handset moves the task to back and kills it when the lid closes; the 5-minute alarm then
- * restarts the whole app — a cold WebView reload and a fresh TLS handshake each time. A
- * foreground service keeps the process at foreground priority, so the waiter survives the task
- * removal and messages keep arriving while the phone is closed.
- *
- * Android 5.1 requires a notification for a foreground service. It is deliberately empty: the
- * kiosk is fullscreen and the shade is not part of the screen.
- */
+/** 端末を閉じた状態でも受信待ちを続けられるよう、常駐通知を持つフォアグラウンドサービスを使う。 */
 public class KeepAliveService extends Service {
     private static final String TAG = "VIPA";
     private static final int ID = 1;
@@ -31,7 +21,7 @@ public class KeepAliveService extends Service {
                                  .build();
             startForeground(ID, n);
         } catch (Throwable t) {
-            Log.i(TAG, "foreground FAIL " + t);
+            Log.i(TAG, "常駐処理の開始に失敗 " + t);
         }
         Waiter.ensure(this);
         MainActivity.scheduleAlarm(this, MainActivity.pollIntervalMs());

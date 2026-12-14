@@ -31,12 +31,7 @@ import java.net.URL;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/**
- * vipa terminal.
- *
- * Shows the chat the home machine serves, and uploads voice to it.
- * top-left = reply (record) / bottom keys = jump to end / d-pad = scroll
- */
+/** VIPAの会話を表示し、音声や文字をMacに送る。十字キーでスクロールする。 */
 public class MainActivity extends Activity {
     static volatile String SERVER = "https://unpaired.invalid";
     private static android.content.Context sCtx = null;
@@ -61,10 +56,7 @@ public class MainActivity extends Activity {
     private static android.net.wifi.WifiManager.WifiLock wifiLock = null;
     private static boolean wifiLockHeld = false;
 
-    // A voice note is a sentence, not a recording session: half an hour of forgotten microphone
-    // is battery, privacy and a 5 MB upload. Ten minutes is the ceiling, and closing the phone
-    // (the screen going away) aborts rather than sends — a fragment captured in a pocket is not
-    // what the user meant to say.
+    // 録音は最長10分。端末を閉じたときは意図しない録音を送らないよう破棄する。
     private static final long REC_MAX_MS = 10 * 60 * 1000L;
     private final Runnable recLimit = new Runnable() {
         public void run() {
@@ -159,16 +151,14 @@ public class MainActivity extends Activity {
         schedulePoll();
     }
 
-    // Messages normally arrive on the waiter's held request (see Waiter.java). This alarm is
-    // only a safety net, so it can be slow: it exists to restart the waiter if it ever dies,
-    // not to fetch. The page holds its own request while the screen is on.
+    // 通常は画面かWaiterが受信を待つ。アラームは受信処理が止まったときに復旧するための予備。
     static volatile boolean charging = false;
 
     static long pollIntervalMs() {
         return 10L * 60L * 1000L;
     }
 
-    /** Refresh, and say whether the answer actually changed (battery broadcasts are frequent). */
+    /** 頻繁に届く電池の通知から、充電状態が変わったときだけ検出する。 */
     private boolean chargingChanged() {
         boolean before = charging;
         refreshCharging();
@@ -185,31 +175,20 @@ public class MainActivity extends Activity {
         } catch (Throwable t) {
             charging = false;
         }
-        Log.i(TAG, "charging=" + charging + " poll=" + pollIntervalMs() + "ms");
+        Log.i(TAG, "充電中=" + charging + " 確認間隔=" + pollIntervalMs() + "ms");
     }
 
-    /**
-     * A WifiLock keeps the radio associated while the screen is off; without it the station
-     *  sleeps, DNS stops resolving and every retry fails until something wakes the phone.
-     *  It is only worth holding while an AP is actually connected: held with no AP it keeps the
-     *  Wi-Fi radio awake and scanning for hours (measured: 5 h of scans in one day), which cost
-     *  more battery than the messages it was protecting.
-     */
+    /** 画面消灯中も接続を維持する。未接続時の無駄な探索を避けるため、接続中だけWi-Fiをロックする。 */
     private void holdWifi() {
         updateWifiLock(this);
     }
 
-    /**
-     * A foreground service keeps the waiter (and this process) alive when the phone is folded:
-     *  the handset moves the task to back and kills it, and the 5-minute alarm then restarts the
-     *  whole app — a cold WebView reload and a fresh TLS handshake each time (measured: 24 starts
-     *  in one day). The service has no UI; its notification is the price Android 5.1 charges.
-     */
+    /** 端末を閉じたときのプロセス終了を防ぎ、WebViewの再読み込みやTLSの再接続を減らす。 */
     private void startKeepAlive() {
         try {
             startService(new Intent(this, KeepAliveService.class));
         } catch (Throwable t) {
-            Log.i(TAG, "keepalive FAIL " + t);
+            Log.i(TAG, "常駐処理に失敗 " + t);
         }
     }
 
@@ -224,10 +203,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /**
-     * Re-evaluate the lock from the current connectivity. Called by the network broadcast and
-     *  by the waiter before every hold, so a missed broadcast cannot leave it held with no AP.
-     */
+    /** 接続状態からロックを再判定する。回線変更の通知を取りこぼしても次の受信待ちで解除できる。 */
     static synchronized void updateWifiLock(android.content.Context ctx) {
         if (ctx == null)
             return;
@@ -244,24 +220,24 @@ public class MainActivity extends Activity {
             if (connected && !wifiLockHeld) {
                 wifiLock.acquire();
                 wifiLockHeld = true;
-                Log.i(TAG, "wifi lock held (connected)");
+                Log.i(TAG, "Wi-Fi接続を維持");
             } else if (!connected && wifiLockHeld) {
                 wifiLock.release();
                 wifiLockHeld = false;
-                Log.i(TAG, "wifi lock released (no AP)");
+                Log.i(TAG, "未接続のためWi-Fiロックを解除");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "wifi lock update FAIL " + t);
+            Log.i(TAG, "Wi-Fiロックの更新に失敗 " + t);
         }
     }
 
-    /** When the network comes or goes, stop waiting for the old socket and ask again. */
+    /** 回線が切り替わったら古い接続を中断し、すぐに受信を再開する。 */
     private void watchNetwork() {
         try {
             android.content.BroadcastReceiver r = new android.content.BroadcastReceiver() {
                 @Override
                 public void onReceive(android.content.Context c, android.content.Intent i) {
-                    Log.i(TAG, "network changed");
+                    Log.i(TAG, "回線を変更");
                     updateWifiLock(c);
                     Outbox.kick(MainActivity.this);
                     Waiter.wake();
@@ -276,7 +252,7 @@ public class MainActivity extends Activity {
             registerReceiver(r,
                 new android.content.IntentFilter(android.net.ConnectivityManager.CONNECTIVITY_ACTION));
         } catch (Throwable t) {
-            Log.i(TAG, "watchNetwork FAIL " + t);
+            Log.i(TAG, "回線の監視に失敗 " + t);
         }
     }
 
@@ -285,8 +261,7 @@ public class MainActivity extends Activity {
             android.content.BroadcastReceiver r = new android.content.BroadcastReceiver() {
                 @Override
                 public void onReceive(android.content.Context c, android.content.Intent i) {
-                    // ACTION_BATTERY_CHANGED arrives every few seconds; only a real change of
-                    // the charger may interrupt the request the page is holding.
+                    // 電池の状態通知は数秒ごとに届くため、充電状態に変化があったときだけ再送を試す。
                     if (!chargingChanged())
                         return;
                     Outbox.kick(MainActivity.this);
@@ -295,15 +270,15 @@ public class MainActivity extends Activity {
             android.content.IntentFilter f =
                 new android.content.IntentFilter(android.content.Intent.ACTION_POWER_CONNECTED);
             f.addAction(android.content.Intent.ACTION_POWER_DISCONNECTED);
-            // some handsets do not broadcast the power actions; every battery change is a hint
+            // 電源接続の通知が届かない機種では、電池の状態変化も使う。
             f.addAction(android.content.Intent.ACTION_BATTERY_CHANGED);
             registerReceiver(r, f);
         } catch (Throwable t) {
-            Log.i(TAG, "watchPower FAIL " + t);
+            Log.i(TAG, "電源の監視に失敗 " + t);
         }
     }
 
-    /** Arm the safety-net alarm. Works from the activity and from PollReceiver alike. */
+    /** 画面と受信処理のどちらからも予備のアラームを設定できる。 */
     static void scheduleAlarm(android.content.Context ctx, long delayMs) {
         try {
             android.app.AlarmManager am =
@@ -311,9 +286,9 @@ public class MainActivity extends Activity {
             android.content.Intent i = new android.content.Intent(ctx, PollReceiver.class);
             android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(ctx, 0, i, 0);
             am.setExact(android.app.AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + delayMs, pi);
-            Log.i(TAG, "next poll in " + delayMs + "ms");
+            Log.i(TAG, "次の確認まで" + delayMs + "ms");
         } catch (Throwable t) {
-            Log.i(TAG, "alarm FAIL " + t);
+            Log.i(TAG, "アラームの設定に失敗 " + t);
         }
     }
 
@@ -362,14 +337,11 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
-        // The phone was closed, the power key pressed, or another window took the screen: the
-        // microphone must not keep running. Abort before pausing the WebView so the page can
-        // drop its recording state.
+        // 端末を閉じたり別の画面に移ったりしたら、WebViewの停止前に録音を取り消す。
         abortVoice("pause");
         visible = false;
         Waiter.wake();
-        // The WebView keeps its timers running while the screen is off, so the page would keep
-        // polling and mark messages as "seen" that nobody saw — and the notification never fires.
+        // 消灯中に既読が付いて通知が消えないよう、WebViewのタイマーも止める。
         try {
             if (web != null) {
                 web.pauseTimers();
@@ -399,10 +371,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /**
-     * The page reports what it actually drew, so a message read on screen is never
-     *  announced again as a notification when the phone is closed.
-     */
+    /** 画面に描画した位置を受け取り、端末を閉じたときの二重通知を防ぐ。 */
     public class Bridge {
         @android.webkit.JavascriptInterface
         public void request(int id, String path) {
@@ -431,12 +400,12 @@ public class MainActivity extends Activity {
         public void seen(int seq) {
             if (seq < 0)
                 return;
-            // Only what was drawn on a screen someone was looking at counts as seen.
+            // 点灯中に表示したものだけを既読にする。
             if (!isAwake())
                 return;
             try {
                 android.content.SharedPreferences sp = getSharedPreferences("vipa", 0);
-                // 0 is a real state: the box was emptied, so nothing has been seen yet.
+                // 0は会話を空にした直後の有効な受信位置。
                 if (seq > sp.getInt("lastSeq", 0))
                     sp.edit().putInt("lastSeq", seq).apply();
             } catch (Throwable ignored) {
@@ -444,7 +413,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ------------------------------------------------------------ softkeys
+    // ソフトキーの表示
 
     private void applySoftkeys() {
         try {
@@ -475,9 +444,9 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) {
             }
             c.getMethod("translucent", boolean.class).invoke(g, true);
-            Log.i(TAG, "softkeys ok " + skLabels[0] + "/" + skLabels[2]);
+            Log.i(TAG, "ソフトキー設定済み　" + skLabels[0] + "/" + skLabels[2]);
         } catch (Throwable t) {
-            Log.i(TAG, "softkeys FAIL " + t);
+            Log.i(TAG, "ソフトキーの設定に失敗 " + t);
         }
     }
 
@@ -486,16 +455,16 @@ public class MainActivity extends Activity {
         applySoftkeys();
     }
 
-    // ------------------------------------------------------------ pointer
+    // ポインター
 
     private void hidePointerIcon() {
         try {
             Class<?> pc = Class.forName("android.view.PointerIcon");
             Object none = pc.getMethod("getNullIcon").invoke(null);
             if (none != null)
-                Log.i(TAG, "pointer null icon available");
+                Log.i(TAG, "透明なポインターを利用可能");
         } catch (Throwable t) {
-            Log.i(TAG, "pointer n/a " + t);
+            Log.i(TAG, "ポインターを利用できません " + t);
         }
     }
 
@@ -545,7 +514,7 @@ public class MainActivity extends Activity {
         return super.dispatchGenericMotionEvent(ev);
     }
 
-    // ------------------------------------------------------------ keys
+    // キー操作
 
     static void initServer(android.content.Context ctx) {
         sCtx = ctx.getApplicationContext();
@@ -591,16 +560,16 @@ public class MainActivity extends Activity {
                 web.loadUrl("javascript:navLR(1)");
                 return true;
             }
-            if (c == KeyEvent.KEYCODE_F2) { // top-right: switch view
+            if (c == KeyEvent.KEYCODE_F2) { // 右上の画面切り替え
                 web.loadUrl("javascript:toggleView()");
                 return true;
             }
-            if (c == KeyEvent.KEYCODE_F1) { // top-left soft key
+            if (c == KeyEvent.KEYCODE_F1) { // 左上の音声入力
                 web.loadUrl("javascript:goThread()");
                 toggleVoice();
                 return true;
             }
-            if (c == KeyEvent.KEYCODE_F3) { // bottom-left: the platform text field
+            if (c == KeyEvent.KEYCODE_F3) { // 左下の文字入力
                 lastF3 = System.currentTimeMillis();
                 if (textOverlay.getVisibility() == View.VISIBLE) {
                     hideTextEntry();
@@ -611,18 +580,17 @@ public class MainActivity extends Activity {
                 return true;
             }
             if (c == KeyEvent.KEYCODE_F4) {
-                // A3 (Text) sends F3 immediately followed by F4. A lone F4 is the
-                // bottom-right (Clear) key, which this handset does not document.
+                // 実機の文字キーはF3に続いてF4も送る。単独のF4だけを右下のクリアとして扱う。
                 if (System.currentTimeMillis() - lastF3 < 400L)
                     return true;
                 confirmClear();
                 return true;
             }
-            if (c >= KeyEvent.KEYCODE_F5 && c <= KeyEvent.KEYCODE_F12) { // bottom-right: clear
+            if (c >= KeyEvent.KEYCODE_F5 && c <= KeyEvent.KEYCODE_F12) { // 右下のクリア
                 confirmClear();
                 return true;
             }
-            if (c == KeyEvent.KEYCODE_F2 || c == KeyEvent.KEYCODE_BACK) { // lower keys: jump to the end
+            if (c == KeyEvent.KEYCODE_F2 || c == KeyEvent.KEYCODE_BACK) { // 末尾へ移動
                 web.loadUrl("javascript:bottom()");
                 return true;
             }
@@ -640,7 +608,7 @@ public class MainActivity extends Activity {
         return super.onKeyDown(keyCode, e);
     }
 
-    // ------------------------------------------------------------ voice
+    // 音声入力
 
     private void toggleVoice() {
         if (rec.recording)
@@ -658,15 +626,14 @@ public class MainActivity extends Activity {
                 f.delete();
             handler.removeCallbacks(recLimit);
             rec.start(f);
-            // The handset's screen timeout is 10 s. A dictation is often longer, and the screen
-            // timing out must not count as "the phone was closed" and abort the take.
+            // 端末の自動消灯で録音が中断されないよう、録音中は画面を点灯したままにする。
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             handler.postDelayed(recLimit, REC_MAX_MS);
             setSk(0, "■ Stop");
             web.loadUrl("javascript:showRecording()");
-            Log.i(TAG, "rec start");
+            Log.i(TAG, "録音開始");
         } catch (Throwable t) {
-            Log.i(TAG, "rec FAIL " + t);
+            Log.i(TAG, "録音に失敗 " + t);
             handler.removeCallbacks(recLimit);
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             rec.release();
@@ -693,7 +660,7 @@ public class MainActivity extends Activity {
                     return;
                 }
                 File f = recFile();
-                Log.i(TAG, "rec size=" + f.length());
+                Log.i(TAG, "録音サイズ=" + f.length());
                 try {
                     if (f.length() < 1200)
                         throw new java.io.IOException();
@@ -708,14 +675,14 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    /** Stop the microphone and throw the take away: the phone was closed or the limit hit. */
+    /** 端末を閉じたときや制限時間を超えたときは録音を停止して破棄する。 */
     private void abortVoice(final String why) {
         handler.removeCallbacks(recLimit);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (!rec.recording)
             return;
-        rec.recording = false; // claim it now; the recorder is stopped off the UI thread
-        Log.i(TAG, "rec abort " + why);
+        rec.recording = false; // 先に停止済みとし、録音機器の停止は別スレッドで行う。
+        Log.i(TAG, "録音を取り消し　" + why);
         try {
             setSk(0, "Voice");
             web.loadUrl("javascript:hideRecording()");
@@ -726,7 +693,7 @@ public class MainActivity extends Activity {
                 try {
                     rec.stop();
                 } catch (Throwable t) {
-                    Log.i(TAG, "rec abort stop FAIL " + t);
+                    Log.i(TAG, "録音の取り消しに失敗 " + t);
                 }
                 try {
                     File f = recFile();
@@ -780,7 +747,7 @@ public class MainActivity extends Activity {
                         c.disconnect();
                         c = null;
                     }
-                    Log.i(TAG, "session cleared");
+                    Log.i(TAG, "会話をクリア");
                 } catch (Throwable t) {
                     handler.post(()
                                      -> android.widget.Toast
@@ -800,7 +767,7 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    // ------------------------------------------------------------ text field (platform IME)
+    // 端末標準の文字入力
 
     private void buildTextOverlay() {
         textOverlay = new LinearLayout(this);
@@ -839,7 +806,7 @@ public class MainActivity extends Activity {
     private final Runnable closeTextAfterIdle = new Runnable() {
         public void run() {
             if (textOverlay != null && textOverlay.getVisibility() == View.VISIBLE) {
-                Log.i(TAG, "text entry closed after idle");
+                Log.i(TAG, "無操作のため文字入力を終了");
                 hideTextEntry();
             }
         }
@@ -847,7 +814,7 @@ public class MainActivity extends Activity {
 
     private void armIdleClose() {
         handler.removeCallbacks(closeTextAfterIdle);
-        handler.postDelayed(closeTextAfterIdle, 10 * 60 * 1000L); // 10 min
+        handler.postDelayed(closeTextAfterIdle, 10 * 60 * 1000L); // 10分
     }
 
     private void showTextEntry() {
@@ -866,7 +833,7 @@ public class MainActivity extends Activity {
             InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
             imm.showSoftInput(textInput, InputMethodManager.SHOW_IMPLICIT);
         } catch (Throwable t) {
-            Log.i(TAG, "ime n/a " + t);
+            Log.i(TAG, "入力システムを利用できません " + t);
         }
     }
 
@@ -912,7 +879,7 @@ public class MainActivity extends Activity {
         return new File(getCacheDir(), "rec.m4a");
     }
 
-    // ------------------------------------------------------------ util
+    // 共通処理
 
     private static byte[] readBytes(File f) throws Exception {
         FileInputStream in = new FileInputStream(f);
@@ -936,7 +903,7 @@ public class MainActivity extends Activity {
             + "</div></body></html>";
     }
 
-    /** Thin MediaRecorder wrapper (null-safe). */
+    /** 初期化前にも安全に解放できる録音処理。 */
     static class MediaRecorderHolder {
         android.media.MediaRecorder mr;
         volatile boolean recording;

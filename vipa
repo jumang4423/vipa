@@ -1,5 +1,5 @@
 #!/bin/bash
-# Single entry point for people and agents. Never print tokens or private settings.
+# 本人とエージェントが共通で使うコマンド。トークンや非公開設定は表示しない。
 set -euo pipefail
 cd "$(dirname "$0")"
 umask 077
@@ -10,38 +10,49 @@ if [ "$#" -gt 0 ]; then shift; fi
 case "$cmd" in
   doctor)
     fail=0
-    if [ "$(uname -s)" != Darwin ]; then echo 'Need the Mac that will host VIPA.'; fail=1; fi
+    if [ "$(uname -s)" != Darwin ]; then echo 'VIPAを動かすMacで実行してください。'; fail=1; fi
     for dep in uv ngrok adb; do
-      if command -v "$dep" >/dev/null; then echo "OK $dep"; else echo "Missing $dep (see INSTALL.md)"; fail=1; fi
+      if command -v "$dep" >/dev/null; then echo "確認済み $dep"; else echo "$dep がありません。INSTALL.md を確認してください。"; fail=1; fi
     done
     if command -v ngrok >/dev/null && ! ngrok config check >/dev/null 2>&1; then
-      echo "Configure ngrok on this Mac (see INSTALL.md)"; fail=1
+      echo "このMacでngrokを設定してください。手順は INSTALL.md にあります。"; fail=1
     fi
-    if [ -e "$VIPA_HOME/settings.json" ]; then echo 'Existing settings. Resume with ./vipa check.'
-    else echo 'New installation. Run ./vipa setup https://YOUR-DOMAIN'; fi
+    if [ -e "$VIPA_HOME/settings.json" ]; then echo '既存の設定が見つかりました。./vipa check で接続を確認してください。'
+    else echo '新規導入は ./vipa setup https://YOUR-DOMAIN を実行してください。'; fi
     if command -v adb >/dev/null && ! adb get-state 2>/dev/null |grep -qx device; then
-      echo 'Phone not ready. Attach one authorized handset before pairing.'
+      echo '端末が未接続です。ペアリング前にUSB接続を許可した端末を1台つないでください。'
     fi
     exit "$fail";;
   setup) exec ./install.sh "$@";;
   help|-h|--help)
-    echo 'Usage: ./vipa doctor | setup [HTTPS_ORIGIN] | options | approve | pair | check | ping | restart | test'
+    echo '使い方　./vipa コマンド名'
+    cat <<'HELP'
+  doctor             MacとUSB接続の準備状況を調べる
+  setup [HTTPS接続先]  初回はドメインを指定。再開・更新時は省略可能
+  options            音声、カレンダー、Google Tasksを設定する
+  approve            自分で開始したプラグイン接続を承認する
+  pair               KYF39にアプリを導入し、Macとペアリングする
+  check              サーバーと購読状態を確認する
+  ping               テストを1件送り、返信を待つ
+  restart            Macのサーバーを再起動する
+  test               サーバーのテストを実行する
+HELP
     exit 0;;
   restart) exec ./restart.sh;;
 esac
 if [ ! -x "$py" ] || [ ! -f "$VIPA_HOME/settings.json" ]; then
-  echo 'Run ./vipa setup first.' >&2; exit 1
+  echo '先に ./vipa setup を実行してください。' >&2; exit 1
 fi
 case "$cmd" in
   options) "$py" server/setup_vipa.py --edit; exec ./restart.sh;;
   approve)
-    read -r -s -p 'Enter the 12-character code from your own VIPA page: ' code
+    read -r -s -p '自分で開いたVIPAの認証画面にある12文字のコードを入力してください　' code
     echo
     printf '%s\n' "$code" | "$py" server/auth.py
-    echo 'Approved. Choose Continue on that page within two minutes.';;
+    echo '承認しました。2分以内に認証画面の「続ける」を選んでください。';;
   pair) "$py" server/check.py; exec ./app/install.sh;;
   check) exec "$py" server/check.py;;
   ping) "$py" server/check.py; exec "$py" server/ping.py;;
   test) exec "$py" -m pytest -q server;;
-  *) echo 'Unknown command. Run ./vipa help.' >&2; exit 2;;
+  *) echo '不明なコマンドです。./vipa help で使い方を確認してください。' >&2; exit 2;;
 esac

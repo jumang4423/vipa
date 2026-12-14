@@ -1,4 +1,4 @@
-"""Exercise the actual message path, without reading or printing unrelated messages."""
+"""ほかの会話を読まずに、送信したテストへの返信だけを確認する。"""
 
 import time
 
@@ -20,8 +20,10 @@ def main():
         timeout=20,
     )
     if response.status_code != 202:
-        raise SystemExit("VIPA ping not accepted. Run ./vipa check.")
-    print("VIPA ping queued. Waiting for a matching reply…", flush=True)
+        raise SystemExit(
+            "VIPA ping が受理されませんでした。./vipa check を実行してください。"
+        )
+    print("VIPA ping を送信しました。返信を待っています…", flush=True)
     until = time.monotonic() + 310
     while time.monotonic() < until:
         with s.db() as c:
@@ -31,14 +33,16 @@ def main():
                     "select text from messages where key=?", ("reply:" + key,)
                 ).fetchone()
                 if reply and reply[0].strip() == "VIPA pong":
-                    print("VIPA pong received on the server. Confirm it on the phone.")
+                    print(
+                        "サーバーで VIPA pong を受信しました。端末にも届いたか確認してください。"
+                    )
                     return
                 raise SystemExit(
-                    "No matching VIPA pong. Check the subscription and task instructions."
+                    "対応する VIPA pong がありません。イベント購読とタスクの指示を確認してください。"
                 )
         time.sleep(1)
     raise SystemExit(
-        "Reply not confirmed. Check Scheduled and ./vipa check before retrying."
+        "返信を確認できませんでした。タスク一覧と ./vipa check の結果を確認してから再試行してください。"
     )
 
 

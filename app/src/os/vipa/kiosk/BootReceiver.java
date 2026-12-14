@@ -6,7 +6,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 
-/** Start the app on boot and re-arm the polling alarm. */
+/** 端末起動時にアプリを開き、受信確認用のアラームを再登録する。 */
 public class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent i) {

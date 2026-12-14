@@ -1,4 +1,4 @@
-"""Inspect health without printing secrets, private URLs or conversation contents."""
+"""秘密情報、非公開URL、会話の内容を表示せずに稼働状況を確認する。"""
 
 import sys
 import time
@@ -24,20 +24,20 @@ def bootstrap():
                         meta.get("resource") != cfg["url"] + "/mcp"
                         or client.get(base + "/api/day").status_code != 401
                     ):
-                        raise ValueError("Wrong endpoint")
-            print("Local service and protected tunnel ready.")
+                        raise ValueError("接続先が一致しません。")
+            print("ローカルサーバーとトンネルの起動・認証を確認しました。")
             if cfg["route"] == "dot":
                 print("MCP URL:", cfg["url"] + "/mcp")
                 print(
-                    "Connect with OAuth, then follow server/DOT.md and run ./vipa check."
+                    "OAuthで接続し、server/DOT.md に従って設定したら ./vipa check を実行してください。"
                 )
             else:
-                print("Codex route. Run ./vipa check.")
+                print("Codex経由です。./vipa check を実行してください。")
             return
         except (httpx.HTTPError, ValueError):
             time.sleep(1)
     raise SystemExit(
-        "Startup check failed. Check ngrok domain, login and launchd logs. Resume with ./vipa setup."
+        "起動を確認できません。ngrokのドメイン、ログイン状態、launchdのログを確認し、./vipa setup で再開してください。"
     )
 
 
@@ -47,24 +47,31 @@ def check():
     with s.db() as c:
         assert c.execute("pragma quick_check").fetchone()[0] == "ok"
         for table in ["diary", "sessions", "archive"]:
-            print(table, c.execute(f"select count(*) from {table}").fetchone()[0])
+            print(
+                {
+                    "diary": "身体の記録",
+                    "sessions": "移行済みの会話",
+                    "archive": "移行済みのメッセージ",
+                }[table],
+                c.execute(f"select count(*) from {table}").fetchone()[0],
+            )
         n = c.execute(
             "select count(*) from subscriptions where expires>?", (time.time(),)
         ).fetchone()[0]
-        print("route", cfg["route"], "active subscriptions", n)
+        print("接続方式", cfg["route"], "有効な購読", n)
         if cfg["route"] == "dot" and not n:
-            failures.append("subscription")
+            failures.append("イベント購読")
         print(
-            "outstanding turns",
+            "処理中の依頼",
             c.execute(
                 "select count(*) from messages where stage in ('dot','waiting','codex')"
             ).fetchone()[0],
         )
-    for label, url in [("local", "http://127.0.0.1:8100"), ("tunnel", cfg["url"])]:
+    for label, url in [("ローカル", "http://127.0.0.1:8100"), ("トンネル", cfg["url"])]:
         try:
             with httpx.Client(base_url=url, timeout=10) as client:
                 if client.get("/api/day").status_code != 401:
-                    failures.append(label + " protection")
+                    failures.append(label + "の認証")
                 r = client.get(
                     "/api/health",
                     headers={
@@ -75,11 +82,11 @@ def check():
                 if not r.raise_for_status().json()["ok"]:
                     failures.append(label)
                 else:
-                    print(label, "ok")
+                    print(label, "正常")
         except (httpx.HTTPError, ValueError):
             failures.append(label)
     if failures:
-        sys.exit("Check failed: " + ", ".join(failures))
+        sys.exit("確認に失敗した項目" + ", ".join(failures))
 
 
 if __name__ == "__main__":

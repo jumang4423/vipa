@@ -48,7 +48,7 @@ def daily():
         try:
             coords = s.conf().get("location")
             if not coords:
-                raise ValueError("no weather location")
+                raise ValueError("天気の地域が未設定です。")
             f = (
                 httpx.get(
                     "https://api.open-meteo.com/v1/forecast",
@@ -68,7 +68,7 @@ def daily():
                 f"最高{round(f['temperature_2m_max'][0])}℃、降水確率{f['precipitation_probability_max'][0]}%"
             )
         except Exception:
-            print("weather unavailable", flush=True)
+            print("天気を取得できません。", flush=True)
         parts += [
             e["at"] + " " + e["title"]
             for e in s.schedule(s.day())["items"]
@@ -219,7 +219,7 @@ async def voice(req: Request):
     if not re.fullmatch("[a-z0-9-]{16,64}", req.headers.get("x-request-id", "")):
         raise HTTPException(400)
     if not s.conf().get("GROQ_API_KEY"):
-        raise HTTPException(422, "voice disabled")
+        raise HTTPException(422, "音声入力は無効です。")
     key = req.headers["x-request-id"]
     with s.db() as c:
         old = c.execute(
@@ -257,7 +257,7 @@ def speech_options():
     if language and language != "auto":
         options["language"] = language
     else:
-        # Alternate languages in the context so Whisper keeps code switches.
+        # 発話中の言語の切り替えを認識できるよう、Whisperに日英交互の例を渡す。
         options["prompt"] = (
             "こんにちは。 Hello, how are you? 今日はどうですか？ See you tomorrow."
         )
@@ -277,7 +277,7 @@ async def transcribe(req, audio):
             )
             data = r.raise_for_status().json()
         except Exception:
-            raise HTTPException(502, "transcription failed")
+            raise HTTPException(502, "文字起こしに失敗しました。")
     text = data.get("text", "").strip()
     if (
         not text
@@ -287,7 +287,7 @@ async def transcribe(req, audio):
             and all(x.get("no_speech_prob", 0) > 0.75 for x in data["segments"])
         )
     ):
-        raise HTTPException(422, "unclear")
+        raise HTTPException(422, "音声を聞き取れませんでした。")
     return submit(req, text)
 
 

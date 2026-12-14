@@ -1,16 +1,5 @@
 #!/usr/bin/env python3
-"""Keep the phone's calendar cache warm, and speak 30 minutes before an event.
-
-Two jobs, one process, run every minute by the server:
-
-  1. fetch the iCal feed (conditional GET — a few hundred bytes when nothing changed),
-     expand recurrences, and write ~/.vipa/data/now.json
-  2. for every event starting in 0..30 minutes, queue one notification
-     (a ledger in ~/.vipa/data/notified.json keeps it from repeating)
-
-No agent, no browser. The secret feed URLs live in ~/.vipa/settings.json as VIPA_ICS_URL (or
-VIPA_ICS_URLS for more than one calendar) and are never written into this repository.
-"""
+"""Macで毎分予定を確認し、開始前30分以内に一度だけ通知する。非公開の配信URLは設定に置き、取得結果と通知履歴はデータ領域に保存する。"""
 
 from __future__ import annotations
 
@@ -30,7 +19,7 @@ CACHE = os.path.join(HOME, "now.json")
 LEDGER = os.path.join(HOME, "notified.json")
 TZ = dt.timezone(dt.timedelta(hours=9))
 
-WINDOW_BEFORE = (0, 30)  # minutes before an event to speak
+WINDOW_BEFORE = (0, 30)  # 通知対象となる開始前の分数
 
 
 def _env(name: str) -> str:
@@ -51,7 +40,7 @@ def _unfold(text: str) -> list[str]:
 
 
 def _prop(line: str) -> tuple[str, dict, str]:
-    """'DTSTART;TZID=Asia/Tokyo:20261129T140000' -> ('DTSTART', {'TZID': ...}, '2026...')."""
+    """iCalの行をプロパティ名、パラメーター、値に分解する。"""
     head, _, value = line.partition(":")
     parts = head.split(";")
     params = {}
@@ -62,7 +51,7 @@ def _prop(line: str) -> tuple[str, dict, str]:
 
 
 def _when(params: dict, value: str) -> tuple[dt.datetime | None, bool]:
-    """Return (aware datetime in JST, all_day)."""
+    """日本時間の日時と終日フラグを返す。"""
     value = value.strip()
     if params.get("VALUE", "").upper() == "DATE" or re.fullmatch(r"\d{8}", value):
         try:
@@ -130,11 +119,8 @@ def parse_events(text: str) -> list[dict]:
 
 
 def expand(events: list[dict], start: dt.datetime, end: dt.datetime) -> list[dict]:
-    """Instances that overlap [start, end], recurrences expanded."""
-    # A single occurrence that was moved arrives as its own VEVENT whose RECURRENCE-ID
-    # names the occurrence it replaces; a deleted one arrives with STATUS:CANCELLED.
-    # Neither may be re-created by the master's RRULE expansion, so an edited instance
-    # shows up once, at its new time, and a cancelled one not at all.
+    """繰り返しを展開し、指定した期間と重なる予定を返す。"""
+    # 個別に変更・取り消しされた回は、元の繰り返し規則から再作成しない。
     overridden = set()
     for e in events:
         if e.get("recurrence_id") and e.get("uid"):
@@ -177,23 +163,13 @@ ICAL_CACHE = os.path.join(HOME, "ical.ics")
 
 
 def feeds() -> list[str]:
-    """Every calendar to read, in order. VIPA_ICS_URLS wins over VIPA_ICS_URL.
-
-    One calendar is one secret iCal address, and Google's address only ever carries
-    that one calendar: a work account is a second address, not something the personal
-    address grows into. Separate several addresses with commas or whitespace.
-    """
+    """設定順に配信URLを取得する。複数指定の VIPA_ICS_URLS を優先する。"""
     raw = _env("VIPA_ICS_URLS") or _env("VIPA_ICS_URL")
     return [u for u in re.split(r"[\s,]+", raw.strip()) if u.startswith("http")]
 
 
 def feed_names(urls: list[str]) -> list[str]:
-    """A short name per feed, so the phone can tell one calendar from another.
-
-    VIPA_ICS_NAMES ("personal,work") names them in the same order as VIPA_ICS_URLS; without
-    it the first is "me" and the rest are "cal2", "cal3". The name travels with every
-    event into now.json and the day screen colours a row by it.
-    """
+    """各配信元に短い名前を付ける。VIPA_ICS_NAMES はURLと同じ順で指定する。"""
     raw = _env("VIPA_ICS_NAMES")
     given = [n.strip().lower() for n in re.split(r"[\s,]+", raw.strip()) if n.strip()]
     out = []
@@ -206,7 +182,7 @@ def feed_names(urls: list[str]) -> list[str]:
 
 
 def _feed_paths(i: int) -> tuple[str, str]:
-    """(stamp, cache) for feed i; feed 0 keeps the historical filenames."""
+    """配信元ごとの取得時刻とキャッシュのパス。最初の配信元は従来のファイル名を保つ。"""
     if i == 0:
         return FETCH_STAMP, ICAL_CACHE
     n = i + 1
@@ -216,16 +192,14 @@ def _feed_paths(i: int) -> tuple[str, str]:
     )
 
 
-# Google's secret iCal address answers 200 with `no-store` and no ETag/Last-Modified,
-# so a conditional GET can never save a byte. What does help is gzip (420KB -> 68KB)
-# and simply asking less often. On 128kbps that difference is ~600MB/day vs ~10MB/day.
+# 条件付き取得に対応していない配信元でも、gzipと取得間隔の調整で通信量を抑える。
 GZIP_OK = True
 
 
 def fetch_ics(
     url: str, stamp: str, cache: str, label: str = "ical", timeout: int = 30
 ) -> str | None:
-    """Full GET. gzip when offered; None when the feed is unchanged or unreachable."""
+    """可能ならgzipで取得し、変更がない場合や取得できない場合は None を返す。"""
     global GZIP_OK
     headers = {"User-Agent": "vipa/1.0"}
     if GZIP_OK:
@@ -250,7 +224,8 @@ def fetch_ics(
         body = raw.decode("utf-8", "replace")
 
     print(
-        "%s: fetched %d bytes%s" % (label, len(raw), " (gzip)" if enc == "gzip" else "")
+        "%s から %d バイト取得%s"
+        % (label, len(raw), " (gzip)" if enc == "gzip" else "")
     )
 
     os.makedirs(os.path.dirname(stamp), mode=0o700, exist_ok=True)
@@ -263,7 +238,7 @@ def fetch_ics(
 
 
 def fetch_due(stamp: str = FETCH_STAMP) -> bool:
-    """Only hit the network every VIPA_ICS_MIN_INTERVAL seconds (default 10 min)."""
+    """VIPA_ICS_MIN_INTERVAL 秒ごとに取得する。初期値は10分。"""
     try:
         every = int(_env("VIPA_ICS_MIN_INTERVAL") or 600)
     except ValueError:
@@ -352,7 +327,7 @@ def push(text, key):
 def main() -> int:
     urls = feeds()
     if not urls:
-        print("VIPA_ICS_URL is not set (~/.vipa/settings.json)", file=sys.stderr)
+        print("VIPA_ICS_URL が未設定です（~/.vipa/settings.json）", file=sys.stderr)
         return 2
 
     names = feed_names(urls)
@@ -366,14 +341,14 @@ def main() -> int:
             try:
                 body = fetch_ics(url, stamp, cache, label)
             except Exception as e:
-                print("%s: fetch failed: %s" % (label, e), file=sys.stderr)
+                print("%s の取得に失敗しました。%s" % (label, e), file=sys.stderr)
 
         if body is None:
             try:
                 body = open(cache, encoding="utf-8").read()
             except OSError as e:
-                # one calendar being unreachable must not take the others down
-                print("%s: no cached feed: %s" % (label, e), file=sys.stderr)
+                # 一つの配信元で失敗しても残りの処理を続ける。
+                print("%s のキャッシュがありません。%s" % (label, e), file=sys.stderr)
                 continue
 
         read += 1
@@ -383,7 +358,7 @@ def main() -> int:
             events.append(e)
 
     if not read:
-        print("no calendar could be read", file=sys.stderr)
+        print("カレンダーを一つも読み込めませんでした。", file=sys.stderr)
         return 1
 
     write_cache(events)

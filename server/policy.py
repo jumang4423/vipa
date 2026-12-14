@@ -1,4 +1,4 @@
-"""Local source of truth for the phone's behavior, shared by both agents."""
+"""DotとCodexが共通で参照する端末の判断基準。"""
 
 import time
 import store as s
@@ -11,14 +11,14 @@ def read():
             for name in ("criteria", "philosophy")
         }
     except OSError as exc:
-        raise ValueError("VIPA policy unavailable") from exc
+        raise ValueError("VIPAの判断基準を読み込めません。") from exc
     if not all(texts.values()):
-        raise ValueError("VIPA policy unavailable")
+        raise ValueError("VIPAの判断基準を読み込めません。")
     return {"revision": s.digest(s.dump(texts))[:16], **texts}
 
 
 def fetch(c, request_id):
-    """Keep a short-lived receipt without storing user text or Raw IDs."""
+    """本文や元のIDを保存せず、基準を取得した事実だけを短時間保持する。"""
     doc = read()
     now = time.time()
     c.execute("delete from policy_reads where expires<=?", (now,))
@@ -36,15 +36,15 @@ def require(c, request_id, *, notice):
     ).fetchone()
     if not row or row["revision"] != read()["revision"]:
         raise ValueError(
-            "Call vipa_criteria with this request_id and apply both documents first."
+            "先に同じ request_id で vipa_criteria を呼び、両文書を適用してください。"
         )
     if notice:
         if c.execute(
             "select 1 from messages where key=? and role='user'", (request_id,)
         ).fetchone():
-            raise ValueError("A phone request cannot authorize a proactive notice")
+            raise ValueError("端末からの依頼IDで自発的な通知は送れません。")
     elif not c.execute(
         "select 1 from messages where key=? and role='user' and ts<=? and stage in ('waiting','dot') and epoch=?",
         (request_id, row["started"] * 1000, s.epoch(c)),
     ).fetchone():
-        raise ValueError("Read vipa_criteria for an open phone request")
+        raise ValueError("処理中の依頼に対して vipa_criteria を呼んでください。")

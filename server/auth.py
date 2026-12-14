@@ -1,4 +1,4 @@
-"""Single-owner OAuth with PKCE. Only a local operator can approve a pairing."""
+"""PKCEを使う1人用のOAuth認証。ペアリングは手元のMacでのみ承認できる。"""
 
 import base64
 import hashlib
@@ -21,7 +21,7 @@ def base():
 
 
 def deny():
-    raise HTTPException(400, "Invalid authorization")
+    raise HTTPException(400, "認証情報が正しくありません。")
 
 
 def token():
@@ -143,8 +143,8 @@ def authorize(
     label = s.digest(nonce)[:12]
     return HTMLResponse(
         f"""<meta charset=utf-8><title>VIPA</title><h2>VIPA · ChatGPT</h2>
-    <p>Match this code on your Mac before continuing: {label}</p>
-    <form method=post action=/finish><input type=hidden name=ref value="{nonce}"><button>Continue</button></form>""",
+    <p>Macで次の確認コードを入力してから続けてください。 {label}</p>
+    <form method=post action=/finish><input type=hidden name=ref value="{nonce}"><button>続ける</button></form>""",
         headers={
             "Cache-Control": "no-store",
             "Content-Security-Policy": "default-src 'none'; form-action 'self' https://chatgpt.com https://chat.openai.com; frame-ancestors 'none'",
@@ -224,4 +224,6 @@ if __name__ == "__main__":
     try:
         approve(sys.argv[1] if len(sys.argv) == 2 else input().strip())
     except HTTPException:
-        raise SystemExit("Invalid or expired pairing code. Start a new connection.")
+        raise SystemExit(
+            "確認コードが無効か期限切れです。接続を最初からやり直してください。"
+        )

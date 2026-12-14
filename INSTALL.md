@@ -1,19 +1,19 @@
-# Set up VIPA on a Mac
+# MacにVIPAを導入する
 
-Use this guide for a person or a Dot helping them. The default setup is one logged-in Mac user, one authorized Android phone, one ngrok HTTPS origin and one Dot. Keep the Mac awake and connected. Schedules use Asia/Tokyo. A signed APK is included, so the Android SDK and JDK are only needed for source builds.
+Macのログインユーザー1人につき、Android端末1台、ngrokの固定HTTPSドメイン1つ、Dot 1つを使います。Macはログインしたまま、スリープさせずにインターネットへ接続してください。時刻は日本時間です。署名済みAPKを同梱しているので、通常の導入にAndroid SDKやJDKは不要です。
 
-## Instructions for a setup agent
+## セットアップを担当するDotへ
 
-Work on the owner's Mac in a persistent checkout. A cloud workspace cannot see the USB handset or run the owner's login services. If you cannot access their Mac, give the owner one local step at a time and continue the cloud steps yourself where possible. Do not claim access to a device you have not checked.
+本人のMac上で、今後も残すディレクトリを使ってください。クラウド環境から本人のMacを操作できない場合は、手元で行う手順を一つずつ案内し、クラウド側でできる作業は進めてください。確認できなかった操作を完了扱いにしないでください。
 
-1. Inspect the checkout, then run `./vipa doctor`. Use the existing checkout and settings if present. Check for an existing VIPA plugin and Scheduled task before creating either.
-2. Install only missing dependencies. Get the owner's stable HTTPS origin. Leave optional integrations off until requested. Have the owner enter account credentials, OAuth approvals and private URLs on their own device. Never paste a token, pairing code, private feed or settings file into chat, logs or Git.
-3. Run setup, pair the plugin, register the [event task](server/DOT.md) and check it. Pair the phone once authorized. Keep unrelated apps, data, calendars, existing automations and global Dot preferences unchanged.
-4. Verify each stage below. Report the last successful stage and any blocker. If the phone is unavailable, still test the server and Dot. Resume at the failed step without rotating credentials or duplicating tasks.
+1. 既存のリポジトリと設定を確認し、`./vipa doctor` を実行します。プラグインと受信タスクも既存のものを優先します。
+2. 不足するツールだけを導入します。本人の固定HTTPSドメインを使います。任意機能は希望されたものだけ有効にします。ログイン、認証の承認、秘密情報の入力は本人の端末で行います。トークン、確認コード、非公開URL、設定ファイルの中身をチャットやログ、Gitに残しません。
+3. サーバー起動、プラグイン接続、[受信タスク](server/DOT.md)の登録、端末のペアリングの順に進めます。無関係なアプリ、既存の記録、ほかの自動化やDotの共通設定は変更しません。
+4. 各段階の結果を確認し、途中で止まったら最後に確認できた箇所と原因を伝えます。端末が手元になくてもサーバーとDotの往復は確認できます。再開時に認証情報を作り直したりタスクを増やしたりしないでください。
 
-## 1. Prepare the Mac
+## 1. Macを準備する
 
-Use a persistent directory such as `~/Projects/vipa`. Launch agents refer to its absolute path. If the repository is already present, skip the clone. Install [Homebrew](https://brew.sh/) if needed, or use existing installations of Git, uv, ngrok and adb.
+例では `~/Projects/vipa` を使います。ログイン時に起動するサービスはこの場所を絶対パスで参照します。すでに取得済みなら同じ場所を使ってください。[Homebrew](https://brew.sh/ja/)を利用する場合は、未導入のものだけインストールします。
 
 ```sh
 brew install git uv
@@ -25,88 +25,95 @@ cd vipa
 ./vipa doctor
 ```
 
-The owner should configure ngrok using the [ngrok setup page](https://dashboard.ngrok.com/get-started/setup/macos) in a private terminal. Copy the stable HTTPS origin assigned to this account from [Domains](https://dashboard.ngrok.com/domains). The origin is different from the secret authtoken. A valid config file alone does not prove login or domain ownership. Use the default ngrok domain with a certificate trusted by the bundled phone app.
+[ngrokの初期設定](https://dashboard.ngrok.com/get-started/setup/macos)を本人のMacで行い、[ドメイン一覧](https://dashboard.ngrok.com/domains)で自分に割り当てられた固定ドメインを確認します。次に使うのは `https://` から始まる接続先です。秘密の認証トークンを入力しないでください。設定ファイルの形式が正しくても、ログインやドメインの利用権限が確認できたとは限りません。端末が証明書を検証できるngrokの標準ドメインを使います。
 
-## 2. Start the service
+## 2. サーバーを起動する
 
 ```sh
 ./vipa setup https://YOUR-DOMAIN.ngrok-free.dev
 ```
 
-Use an HTTPS origin without a path or trailing `/mcp`. The installer creates a Python 3.13 environment, a random handset token, a SQLite database and an empty routine under `~/.vipa`. It starts the local service and ngrok as macOS login agents, then checks both endpoints. Wait for **Local service and protected tunnel ready** and the MCP URL.
+ドメインの後ろにポート番号や `/mcp` を付けずに実行します。インストーラーは `~/.vipa` にPython 3.13の仮想環境、ランダムな端末用トークン、SQLiteデータベース、空の日課表を作成します。Macのログイン時にVIPAとngrokが起動するよう登録し、ローカルと外部の接続を確認します。起動確認が完了するとMCPのURLが表示されます。
 
-If settings exist, use `./vipa check` first. Run `./vipa setup` without arguments to resume or update. It reinstalls pinned dependencies and restarts the two login services while keeping settings, the handset token and routine. Do not run a second install under a different VIPA_HOME on the same login. Port 8100 and the login service names are shared.
+既存の環境では先に `./vipa check` を実行します。再開や更新は引数なしの `./vipa setup` で行います。依存パッケージを指定バージョンで導入し、設定・端末用トークン・日課を保ったままサービスを再起動します。ポート8100とサービス名が共通なので、同じユーザーで `VIPA_HOME` を変えて複数起動しないでください。
 
-## 3. Connect your Dot
+## 3. Dotを接続する
 
-1. Open [ChatGPT Plugins](https://chatgpt.com/plugins). Add a custom MCP server named VIPA. Use OAuth and the printed HTTPS URL ending in `/mcp`. Use the owner's account. If custom MCP events are unavailable, see the Codex alternative below.
-2. Review [what is shared](#privacy-and-access). The owner should check the pairing page domain against their own ngrok origin and run `./vipa approve` on the Mac for this connection only. Type the displayed 12-character code at the hidden prompt. Choose Continue in the browser within two minutes. If expired, restart the connection.
-3. Inspect the tools. If `vipa_criteria` is missing, use **Refresh tools** in the VIPA plugin settings. Create or update just one [VIPA inbox](server/DOT.md). In [Scheduled](https://chatgpt.com/scheduled), confirm the trigger is `vipa.message.received` and the task is monitoring. A connected plugin alone is insufficient.
-4. Run `./vipa check`. Expect local and tunnel OK and one active subscription for the Dot route. Run `./vipa ping` to send one visible test. A matching reply proves the Mac-to-Dot round trip. It does not prove delivery to the handset.
+1. [ChatGPTのプラグイン](https://chatgpt.com/plugins)でカスタムMCPサーバーを追加します。名前は「VIPA」、認証はOAuth、接続先は前の手順で表示された `/mcp` で終わるURLです。イベントを使えない場合は下記のCodex経由での導入も可能です。
+2. [共有する情報とアクセス範囲](#privacy)を読み、認証ページのドメインが自分のものと一致することを確認します。自分で開始した接続に限り、Macで `./vipa approve` を実行します。画面に表示された12文字のコードを入力し、2分以内にブラウザの「続ける」を選びます。期限が切れたら接続をやり直します。
+3. ツール一覧に `vipa_criteria` がなければ、プラグイン設定の「Refresh tools」で更新します。[受信タスク](server/DOT.md)を1件だけ設定し、[タスク一覧](https://chatgpt.com/scheduled)でイベントが `vipa.message.received`、状態が「Monitoring」になっていることを確認します。プラグインの接続だけでは受信できません。
+4. `./vipa check` でローカルとトンネルが正常で、有効な購読が1件あることを確認します。`./vipa ping` は会話にテストメッセージを1件送ります。対応する返信が返ればMacとDotの往復は成功です。実機への到着は次の手順で確認します。
 
-## 4. Pair and test the phone
+## 4. KYF39を接続する
 
-Enable Android developer options and USB debugging. Connect one KYF39 with a data cable and authorize this Mac on the phone. Open the lid and keep it open. If another VIPA is installed, check its package name before proceeding. The current app is `os.vipa.life`. An older `os.vipa.kiosk` can look identical. Do not erase its data without a backup.
+Androidの開発者向けオプションでUSBデバッグを有効にし、データ通信対応ケーブルでKYF39を1台だけつなぎます。端末を開いたままMacからの接続を許可します。現行アプリは `os.vipa.life`、旧版は `os.vipa.kiosk` です。見た目が似ているため、両方ある場合はパッケージ名を確認してください。バックアップ前にデータを消さないでください。
 
 ```sh
 adb devices
 ./vipa pair
 ```
 
-Expect one device in state `device`. If the KYF39 asks about network use, select **Not restrict to use**. Pairing transfers the origin and handset token over USB. The installer skips an identical APK on the KYF39. If the prompt timed out, allow network use and repeat `./vipa pair`.
+一覧に `device` 状態の端末が1台だけ表示されることを確認します。通信制限を聞かれたら「Not restrict to use」を選びます。接続先と端末用トークンはUSB経由で転送されます。同じAPKが入っていればKYF39への再インストールは省略します。時間切れになったときは、通信を許可してから `./vipa pair` を再実行します。
 
-Send **VIPA ping** from the handset using Text. Confirm **VIPA pong** on the display. Use Switch twice to check today's plan and body screens. Empty screens are expected on a fresh installation. For a background check, close the phone and run `./vipa ping` on the Mac. Confirm notification and vibration before reporting delivery. Reopen the phone to read the reply.
+端末の「Text」で **VIPA ping** を送り、画面に **VIPA pong** が届くことを確認します。「Switch」を2回押し、予定と身体の記録も確認します。初回は空で正常です。端末を閉じた状態でMacから `./vipa ping` を実行し、通知と振動を確認してから端末を開いて返信を読みます。
 
-## Optional features
+## 任意の機能
 
-- **Voice and calendars.** Run `./vipa options` in a local interactive terminal. Enter a Groq API key for voice and private iCal HTTPS URLs for calendars. Blank input preserves the current setting. Use comma-separated URLs and matching labels such as `personal,work`. The second feed is orange, the other feeds blue. Calendar reminders run on the Mac. Set `language` to `ja` or `en` in private settings only to force one language.
-- **Routine.** Edit `~/.vipa/data/schedule.json`. Times are 24-hour Japan time. The phone caches the plan for up to five minutes. Example below.
-- **Daily checks.** Choose the times and city with the owner. Use the optional [task templates](server/DOT.md). These are separate from the inbox subscription.
-- **Codex CLI.** For a fresh installation with a signed-in Codex CLI, use `./vipa setup https://YOUR-DOMAIN.ngrok-free.dev --route codex`. Skip the plugin and cloud tasks. The Mac runs ephemeral read-only turns and local daily checks. Set `location` to a latitude and longitude array for local weather. This route does not use Dot memory.
+- **音声とカレンダー**　Macのターミナルで `./vipa options` を実行します。音声にはGroqのAPIキー、カレンダーには非公開のHTTPS形式のiCal URLを入力します。空欄なら元の値を維持します。複数の場合はURLと名前をそれぞれ同じ順にカンマ区切りで入力します。名前の例は `personal,work` です。2番目の予定はオレンジ、それ以外は青です。予定の事前通知はMacが担当します。音声認識は自動判定です。固定する場合は非公開設定の `language` に `ja` または `en` を指定します。
+- **日課**　`~/.vipa/data/schedule.json` を編集します。日本時間の24時間表記です。端末側の表示に反映されるまで最大5分ほどかかります。下に記入例があります。
+- **定期確認**　時間と天気の地域を決め、[タスクのひな形](server/DOT.md)を使って受信タスクとは別に登録します。
+- **Codex経由**　Codex CLIにログイン済みなら、新規導入時に `./vipa setup https://YOUR-DOMAIN.ngrok-free.dev --route codex` を使えます。プラグインとクラウドタスクの手順は省きます。Macが毎回、読み取り専用の一時セッションで処理し、定期確認も実行します。天気を使う場合は `location` を緯度・経度の配列で指定します。Dotのメモリは使いません。
 
 ```json
 {
   "items": [
-    {"at": "07:30", "title": "Breakfast"},
-    {"at": "09:00", "title": "Work", "note": "Weekday example"}
+    {"at": "07:30", "title": "朝食"},
+    {"at": "09:00", "title": "仕事", "note": "午前中に資料を確認"}
   ]
 }
 ```
 
-## Troubleshooting
+## うまく動かないとき
 
-| Symptom | Next check |
+| 症状 | 確認すること |
 | --- | --- |
-| Missing dependency | Run `./vipa doctor` from the checkout. Check the Mac user and shell PATH. |
-| Local check fails | Check port 8100, the persistent checkout path and the core log. Run `./vipa setup` to restore launch agents. |
-| Tunnel check fails | Check the ngrok login, reserved domain, active tunnels and ngrok log. Never share the log unredacted. |
-| No subscription | Verify the event trigger in Scheduled. Reconnect the plugin if needed. Avoid creating a second inbox. |
-| Ping queued without a reply | Inspect the latest inbox run. Confirm it calls vipa_criteria first and uses the event request_id for both calls. |
-| Server receives pong but phone does not | Check network permission and the package name. Run `./vipa pair` with the lid open. |
-| APK signature mismatch | Use the original signing key or matching release. Uninstalling may destroy unsent messages. |
-| A source is unavailable | Check the specific account or feed privately. Do not treat an unavailable source as empty. |
+| ツールが見つからない | リポジトリ直下で `./vipa doctor` を実行し、MacのユーザーとPATHを確認します。 |
+| ローカルに接続できない | ポート8100、リポジトリの場所、サーバーのログを確認し、`./vipa setup` でサービスを再登録します。 |
+| トンネルがつながらない | ngrokのログイン、固定ドメイン、使用中のトンネル、ログを確認します。ログをそのまま共有しないでください。 |
+| 購読がない | タスク一覧でイベント名を確認し、必要ならプラグインを再接続します。受信タスクの重複に注意します。 |
+| 送信後に返事がない | 受信タスクの直近の実行結果を開き、最初に vipa_criteria を呼び、返信にも同じ request_id を使ったか確認します。 |
+| Macに返信が届くのに端末で見えない | 通信許可とパッケージ名を確認し、端末を開いて `./vipa pair` を実行します。 |
+| APKの署名が一致しない | 元の署名鍵か同じ署名の配布版を使います。削除すると未送信のメッセージが失われる場合があります。 |
+| 情報を取得できない | 該当するアカウントや配信元を確認します。取得失敗と登録件数ゼロを区別してください。 |
 
-## Maintenance
+## 保守とテスト
 
 ```sh
-./restart.sh
-~/.vipa/env/bin/python server/check.py
+./vipa restart
+./vipa check
 uv pip install --python ~/.vipa/env/bin/python pytest
-~/.vipa/env/bin/python -m pytest -q server
+./vipa test
 ```
 
-For a source build use a JDK, Android SDK Platform 34 and Build Tools 34.0.0, then run ./app/build.sh. Install the resulting app/out/vipa.apk with ./app/install.sh out/vipa.apk. Keep the generated private signing key and password in ~/.vipa backed up together. Android requires matching signatures for an in-place upgrade. Use one signing lineage. The old os.vipa.kiosk and new os.vipa.life have separate storage. Stop the old app after testing.
+ソースからビルドする場合はJDK、Android SDK Platform 34、Build Tools 34.0.0を用意し、`./app/build.sh` を実行します。生成したAPKは `./app/install.sh out/vipa.apk` で導入できます。`~/.vipa` に生成した署名鍵とパスワードは一緒にバックアップしてください。上書き更新には同じ署名が必要です。新旧アプリの保存領域は別です。新しいアプリの動作確認後に旧版を停止してください。
 
-For an existing Hermes deployment, do a backup first. Run server/migrate.py with the HTTPS origin using the project's virtual environment, before creating a new settings.json or editing the copied schedule. This imports legacy day files, visible message history, routines and calendar state. It preserves existing duplicates and refuses silent changes to previously imported days. The old archive stays local. Set route to dot, dot_daily and active to true in the private settings file once paired. Stop old cron and calendar services at cutover. Never run both stacks on the same public URL.
+Hermesから移行する場合は、先に旧環境をバックアップします。設定ファイルの新規作成や日課の編集より前に、依存関係を導入した仮想環境で `~/.vipa/env/bin/python server/migrate.py https://YOUR-DOMAIN.ngrok-free.dev` を実行します。日別の記録、会話履歴、日課、カレンダーの状態を取り込みます。既存の重複は残し、移行済みの日に変更があれば停止します。旧会話はMacに残ります。切り替え時に旧cronとカレンダーサービスを停止し、非公開設定で `route` を `dot`、`dot_daily` と `active` を `true` にして `./vipa setup` から再開します。同じ公開URLで新旧環境を同時に動かさないでください。
 
-## Privacy and access
+<a id="privacy"></a>
+## 共有する情報とアクセス範囲
 
-The service listens on 127.0.0.1:8100 behind ngrok. TLS terminates at the tunnel. The phone trusts bundled ISRG roots and checks the hostname. Groq receives recordings when enabled. The server stages multipart audio under ~/.vipa/uploads until transcription succeeds or is rejected. An hourly job removes fragments older than 24 hours. Dot receives transcribed text or keypad text plus up to six prior turns from this session. The paired plugin can read body records and the calendar, send constrained notifications and process edits for open requests. The Codex route sends its recent context, including body records, to Codex. Keep the private data directory, SQLite backups, OAuth credentials and Android signing material off Git. Local data is not encrypted by the app. Revoke access by disconnecting the plugin, disabling the task and removing the OAuth and subscription rows. Rotate the phone token and pair again if the handset is lost.
+Macのサーバーは `127.0.0.1:8100` で待ち受けます。TLS通信はngrokのトンネルで終端します。端末は同梱のISRGルート証明書を使い、ホスト名を検証します。音声を有効にすると録音がGroqに届きます。分割送信した録音は文字起こしが成功または拒否されるまで `~/.vipa/uploads` に一時保存されます。毎時、24時間以上経過した断片を削除します。
 
-Plugin access may require renewal. A notification accepted by the server can still wait for the handset to reconnect. Scheduled runs may start late. On failure inspect ~/.vipa/ai.vipa.core.log and the task history. To stop the services, run launchctl bootout gui/$(id -u)/ai.vipa.core and repeat for ai.vipa.ngrok. Remove their plists from ~/Library/LaunchAgents if disabling future launches. Back up before removing any data.
+Dotには今回の入力と同じ会話の直近最大6件が届きます。接続したプラグインは身体の記録や予定を読み、条件付きで通知し、処理中の依頼に対して記録を変更できます。Codex経由では身体の記録を含む直近の情報をCodexに渡します。アプリ自体はMac上の保存データを暗号化しません。個人用ディレクトリ、バックアップ、OAuth認証情報、署名鍵をGitに入れないでください。
 
-### Optional Google Tasks in Dot
+アクセスを取り消す場合はプラグインを切断し、タスクを停止して、バックアップ後にOAuthと購読の登録を解除します。端末の紛失時は端末用トークンを更新し、再ペアリングします。プラグインは再認証が必要になる場合があります。サーバーが受け付けても端末の再接続待ちになることがあり、定期実行も遅れる場合があります。問題が起きたら `~/.vipa/ai.vipa.core.log` とタスク履歴を確認します。
 
-Set `tasks_account` to your own Google email address in the private settings file. This integration requires an English Google Tasks session in Brave, Playwright CLI with extension support and a configured Playwright extension. Supply PLAYWRIGHT_MCP_EXTENSION_TOKEN to the service or configure it in the local OpenCode JSONC file. Never put the token in this repository. The extension has browser access. VIPA runs a fixed local reader, checks the account and closes the Google Tasks tab after reading. Disable it by removing tasks_account and restarting.
+サービスの停止には `launchctl bootout gui/$(id -u)/ai.vipa.core` を実行し、`ai.vipa.ngrok` に対しても同じ操作を行います。次回以降も起動しない場合は、バックアップ後に `~/Library/LaunchAgents` から該当する2つのplistを取り除きます。
 
-The existing vipa_routine tool includes google_tasks.open with visible incomplete titles and relative due dates. Results stay in memory for five minutes. The source is the signed-in Tasks view. Hidden lists and unrendered items can be missed. A login failure or account mismatch returns unavailable. Relative dates use the snapshot date. Leave task names out of logs.
+## Google Tasksを読む場合
+
+`./vipa options` で自分のGoogleアカウントのメールアドレスを `tasks_account` に設定します。英語表示のGoogle Tasksにログイン済みのBrave、拡張機能対応のPlaywright CLI、設定済みのPlaywright拡張機能が必要です。`PLAYWRIGHT_MCP_EXTENSION_TOKEN` をサービスの環境変数か手元のOpenCodeのJSONC設定に登録します。リポジトリにトークンを保存しないでください。
+
+拡張機能はブラウザにアクセスできます。VIPAは決められた読み取り処理だけを実行し、アカウントを照合してから一覧を読み、開いたタブを閉じます。無効にするには非公開設定から `tasks_account` を削除して再起動します。
+
+`vipa_routine` の `google_tasks.open` に表示中の未完了項目と相対期限が入ります。結果は5分間メモリに保持します。非表示のリストや未描画の項目は漏れることがあります。ログイン失敗やアカウント不一致のときは取得不能を返します。相対日付は取得日時が基準です。タスク名をログに残さないでください。

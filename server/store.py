@@ -39,8 +39,8 @@ def conf():
     return json.loads((ROOT / "settings.json").read_text())
 
 
-# Only wake readers after a successful commit. The worker and HTTP long polls
-# share a process. Timeouts still cover writes from other processes.
+# 確定した書き込みだけを同じプロセスの処理担当と受信待ちの端末に知らせる。
+# 別プロセスの書き込みは待機時間が切れたときに確認する。
 changed = threading.Event()
 
 
@@ -106,7 +106,7 @@ def post(c, key, role, text, stage="done"):
     ).fetchone()
     if prior:
         if (prior["role"], prior["text"]) != (role, text):
-            raise ValueError("request id reused")
+            raise ValueError("同じ依頼IDに異なる内容が指定されています。")
         return prior["seq"]
     c.execute(
         "insert into messages(key,epoch,role,text,ts,stage) values(?,?,?,?,?,?)",
@@ -178,8 +178,8 @@ def schedule(date):
 
 
 def recent(c, m, count, chars):
-    # A second message can arrive while the first reply is in flight. Include
-    # that reply but never expose later requests or unrelated notifications.
+    # 返信を待つ間に次の依頼が届いた場合は、先の依頼への返信も文脈に含める。
+    # 後から届いた別の依頼や無関係な通知は含めない。
     return [
         dict(x)
         for x in c.execute(

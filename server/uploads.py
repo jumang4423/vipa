@@ -1,4 +1,4 @@
-"""Private, temporary staging for interrupted phone recordings."""
+"""端末から分割送信された録音を非公開の場所に一時保存する。"""
 
 import os
 import threading

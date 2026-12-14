@@ -1,4 +1,4 @@
-"""Create or resume a single-owner installation without rotating existing credentials."""
+"""既存の認証情報を保ったまま、1人用の環境を作成または再開する。"""
 
 import argparse
 import getpass
@@ -26,28 +26,28 @@ def origin(url):
         or url.rstrip("/") != "https://" + u.netloc
     ):
         raise ValueError(
-            "Use your reserved HTTPS origin without a path, port or credentials"
+            "予約したHTTPSの接続先を、パス・ポート番号・認証情報なしで指定してください。"
         )
     return "https://" + u.netloc
 
 
 def edit():
     if not sys.stdin.isatty():
-        raise ValueError("Run ./vipa options privately in a local terminal")
+        raise ValueError("手元のターミナルで ./vipa options を実行してください。")
     cfg = s.conf()
-    print("Leave blank to preserve each value. Input is hidden.")
+    print("入力内容は表示されません。空欄の項目は現在の値を維持します。")
     for k, label in [
-        ("GROQ_API_KEY", "Groq key for voice"),
-        ("VIPA_ICS_URLS", "Private HTTPS calendar URLs, comma separated"),
-        ("VIPA_ICS_NAMES", "Calendar labels in the same order, e.g. personal,work"),
-        ("tasks_account", "Optional Google Tasks account (see INSTALL.md)"),
+        ("GROQ_API_KEY", "音声認識用のGroq APIキー"),
+        ("VIPA_ICS_URLS", "非公開カレンダーのHTTPS URL（カンマ区切り）"),
+        ("VIPA_ICS_NAMES", "URLと同じ順のカレンダー名（例 personal,work）"),
+        ("tasks_account", "Google Tasksのアカウント（任意、INSTALL.md を参照）"),
     ]:
         val = getpass.getpass(label + ": ").strip()
         if val:
             if k == "VIPA_ICS_URLS" and not all(
                 u.startswith("https://") for u in re.split(r"[\s,]+", val)
             ):
-                raise ValueError("Use HTTPS calendar feeds")
+                raise ValueError("カレンダーにはHTTPSのURLを指定してください。")
             cfg[k] = val
     with tempfile.NamedTemporaryFile(mode="w", dir=s.ROOT, delete=False) as f:
         json.dump(cfg, f)
@@ -60,24 +60,24 @@ def setup(url=None, route=None):
     if settings.exists():
         cfg = s.conf()
         if (url and origin(url) != cfg["url"]) or (route and route != cfg["route"]):
-            raise ValueError("Existing domain or route differs. Settings preserved.")
-        if not cfg.get("active"):
             raise ValueError(
-                "Inactive installation. Complete migration before starting."
+                "既存のドメインまたは接続方式と異なります。設定は変更していません。"
             )
-        print("Resuming with existing settings")
+        if not cfg.get("active"):
+            raise ValueError("現在は無効です。移行を完了してから起動してください。")
+        print("既存の設定で再開します。")
     else:
         url = origin(url or "")
         route = route or "dot"
         codex = shutil.which("codex")
         if route == "codex" and not codex:
-            raise ValueError("Install and log in to Codex first")
+            raise ValueError("先にCodexをインストールしてログインしてください。")
         with socket.socket() as listener:
             try:
                 listener.bind(("127.0.0.1", 8100))
             except OSError as e:
                 raise ValueError(
-                    "Port 8100 is occupied. Check existing services first."
+                    "ポート8100は使用中です。起動済みのサービスを確認してください。"
                 ) from e
         cfg = dict(
             url=url,
@@ -95,11 +95,24 @@ def setup(url=None, route=None):
     if not settings.exists():
         with settings.open("x") as f:
             json.dump(cfg, f)
-        print("Created private VIPA settings")
+        print("VIPAの非公開設定を作成しました。")
+
+
+class SetupParser(argparse.ArgumentParser):
+    def format_help(self):
+        return (
+            "使い方　./vipa setup [公開URL] [--route dot|codex] [--edit]\n"
+            "  --route  依頼先を指定します。\n"
+            "  --edit   音声入力やカレンダーなどの設定を編集します。\n"
+            "  -h       この説明を表示します。\n"
+        )
+
+    def error(self, message):
+        self.exit(2, "引数が正しくありません。\n" + self.format_help())
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
+    parser = SetupParser()
     parser.add_argument("url", nargs="?")
     parser.add_argument("--route", choices=["dot", "codex"])
     parser.add_argument("--edit", action="store_true")

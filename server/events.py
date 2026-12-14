@@ -1,0 +1,242 @@
+import base64
+import hmac
+import http.client
+import ipaddress
+import json
+import secrets
+import socket
+import ssl
+import time
+from urllib.parse import urlsplit
+
+import actions as a
+import auth
+import store as s
+from fastapi import APIRouter, Request, Response
+from fastapi.responses import JSONResponse
+
+router = APIRouter()
+NAME = "vipa.message.received"
+EMPTY = {"type": "object", "properties": {}, "additionalProperties": False}
+EVENT = dict(
+    name=NAME,
+    description="A message from the paired KYF39 owner.",
+    delivery=["webhook"],
+    inputSchema=EMPTY,
+    payloadSchema=dict(
+        type="object",
+        properties={
+            "request_id": {"type": "string"},
+            "text": {"type": "string"},
+            "recent": {"type": "string"},
+        },
+        required=["request_id", "text"],
+        additionalProperties=False,
+    ),
+)
+
+
+def send(url, secret, sub, msgid, obj):
+    u = urlsplit(url)
+    host = u.hostname or ""
+    if (
+        u.scheme != "https"
+        or u.port not in (None, 443)
+        or u.username is not None
+        or u.fragment
+        or not host.endswith((".openai.com", ".chatgpt.com"))
+    ):
+        raise ValueError("callback host")
+    ip = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)[0][4][0]
+    if not ipaddress.ip_address(ip).is_global:
+        raise ValueError("callback address")
+    conn = http.client.HTTPSConnection(host, 443, timeout=10)
+    raw = socket.create_connection((ip, 443), timeout=10)
+    try:
+        conn.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=host)
+        body = s.dump(obj).encode()
+        ts = str(int(time.time()))
+        sig = hmac.digest(
+            base64.b64decode(secret.removeprefix("whsec_"), validate=True),
+            f"{msgid}.{ts}.".encode() + body,
+            "sha256",
+        )
+        headers = {
+            "webhook-id": msgid,
+            "webhook-timestamp": ts,
+            "webhook-signature": "v1," + base64.b64encode(sig).decode(),
+            "X-MCP-Subscription-Id": sub,
+            "Content-Type": "application/json",
+        }
+        conn.request(
+            "POST", (u.path or "/") + ("?" + u.query if u.query else ""), body, headers
+        )
+        res = conn.getresponse()
+        if not 200 <= res.status < 300:
+            raise ValueError("delivery")
+        return res.read(8192)
+    finally:
+        conn.close()
+        raw.close()
+
+
+def subscribe(p):
+    d = p["delivery"]
+    if p["name"] != NAME or p.get("arguments") or d["mode"] != "webhook":
+        raise ValueError("filter")
+    sid = "sub_" + s.digest(d["url"] + NAME)[:32]
+    challenge = secrets.token_urlsafe(32)
+    body = send(
+        d["url"],
+        d["secret"],
+        sid,
+        s.uid(),
+        dict(type="verification", challenge=challenge),
+    )
+    if not hmac.compare_digest(json.loads(body)["challenge"], challenge):
+        raise ValueError("challenge")
+    expires = s.now() + s.dt.timedelta(days=7)
+    with s.db(True) as c:
+        c.execute("delete from subscriptions")
+        c.execute(
+            "insert into subscriptions values(?,?,?,?)",
+            (sid, d["url"], d["secret"], expires.timestamp()),
+        )
+    return dict(id=sid, refreshBefore=expires.isoformat(), cursor=None, truncated=False)
+
+
+def deliver(m):
+    with s.db() as c:
+        sub = c.execute(
+            "select * from subscriptions where expires>?", (time.time(),)
+        ).fetchone()
+    if not sub:
+        raise ValueError("no subscription")
+    event_id = "evt_" + m["key"]
+    with s.db() as c:
+        recent = s.recent(c, m, 6, 500)
+    data = dict(request_id=m["key"], text=m["text"], recent=s.dump(recent))
+    send(
+        sub["url"],
+        sub["secret"],
+        sub["id"],
+        event_id,
+        dict(
+            eventId=event_id,
+            name=NAME,
+            timestamp=s.dt.datetime.fromtimestamp(m["ts"] / 1000, s.TZ).isoformat(),
+            data=data,
+            cursor=None,
+        ),
+    )
+
+
+def schema(model):
+    root = model.model_json_schema()
+    defs = root.pop("$defs", {})
+
+    def expand(x):
+        if isinstance(x, list):
+            return [expand(v) for v in x]
+        if not isinstance(x, dict):
+            return x
+        if "$ref" in x:
+            return expand(defs[x["$ref"].split("/")[-1]])
+        return {k: expand(v) for k, v in x.items() if k not in ("title", "default")}
+
+    return expand(root)
+
+
+def rpc(method, p):
+    if method == "initialize":
+        v = p.get("protocolVersion")
+        return dict(
+            protocolVersion=v
+            if v in ("2025-03-26", "2025-06-18", "2025-11-25")
+            else "2025-11-25",
+            capabilities=dict(tools={}, events={}),
+            serverInfo=dict(name="VIPA", version="2.0"),
+        )
+    if method == "ping":
+        return {}
+    if method == "events/list":
+        return dict(events=[EVENT])
+    if method == "events/subscribe":
+        return subscribe(p)
+    if method == "events/unsubscribe":
+        with s.db(True) as c:
+            c.execute(
+                "delete from subscriptions where id=?",
+                (p.get("id") or p.get("subscriptionId"),),
+            )
+        return {}
+    if method == "tools/list":
+        return dict(
+            tools=[
+                dict(
+                    name=n,
+                    description=desc,
+                    inputSchema=schema(model),
+                    annotations=dict(
+                        readOnlyHint=model in (a.Date, a.Range, a.Criteria),
+                        destructiveHint=model is a.Change,
+                        openWorldHint=False,
+                    ),
+                )
+                for n, (model, desc) in a.TOOLS.items()
+            ]
+        )
+    if method == "tools/call":
+        try:
+            name = p["name"]
+            obj = a.TOOLS[name][0].model_validate(p.get("arguments", {}))
+            if name == "vipa_routine":
+                # A browser read must not hold a SQLite writer lock.
+                val = a.query(None, name, obj)
+            else:
+                with s.db(True) as c:
+                    val = a.query(c, name, obj)
+            return dict(content=[dict(type="text", text=s.dump(val))])
+        except (ValueError, KeyError) as err:
+            return dict(isError=True, content=[dict(type="text", text=str(err)[:350])])
+    raise LookupError()
+
+
+@router.post("/mcp")
+async def handle(req: Request):
+    if not auth.valid(req):
+        return JSONResponse(
+            {"error": "unauthorized"},
+            401,
+            headers={
+                "WWW-Authenticate": f'Bearer resource_metadata="{auth.base()}/.well-known/oauth-protected-resource/mcp", scope="vipa"'
+            },
+        )
+    from starlette.concurrency import run_in_threadpool
+
+    data = await req.json()
+    if "id" not in data:
+        return Response(status_code=202)
+    obj = dict(jsonrpc="2.0", id=data["id"])
+    try:
+        obj["result"] = await run_in_threadpool(
+            rpc, data["method"], data.get("params") or {}
+        )
+    except Exception as e:
+        if data.get("method") != "server/discover":
+            print(
+                "rpc failure",
+                str(data.get("method"))[:40],
+                type(e).__name__,
+                flush=True,
+            )
+        obj["error"] = (
+            dict(
+                code=-32015,
+                message="callback verification failed",
+                data=dict(reason="challenge_failed"),
+            )
+            if data.get("method") == "events/subscribe"
+            else dict(code=-32601, message="unsupported method")
+        )
+    return obj

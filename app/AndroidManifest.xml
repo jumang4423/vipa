@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="os.vipa.kiosk"
-    android:versionCode="1"
-    android:versionName="0.1">
+    package="os.vipa.life"
+    android:versionCode="2"
+    android:versionName="2.0">
 
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="22" />
 
@@ -17,13 +17,13 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
 
     <application
-        android:label="vipa"
+        android:label="VIPA"
         android:allowBackup="false"
         android:hardwareAccelerated="true">
 
         <activity
             android:name=".MainActivity"
-            android:label="vipa"
+            android:label="VIPA"
             android:exported="true"
             android:screenOrientation="portrait"
             android:configChanges="orientation|keyboardHidden|screenSize|keyboard">
@@ -43,7 +43,8 @@
             </intent-filter>
         </receiver>
 
-        <receiver android:name=".PollReceiver" android:exported="true" />
+        <receiver android:name=".Pair" android:permission="android.permission.DUMP" android:exported="true" />
+        <receiver android:name=".PollReceiver" android:exported="false" />
 
     </application>
 </manifest>

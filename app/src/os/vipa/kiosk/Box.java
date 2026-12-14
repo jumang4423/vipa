@@ -1,4 +1,4 @@
-package os.vipa.kiosk;
+package os.vipa.life;
 
 import android.app.Notification;
 import android.app.NotificationManager;
@@ -8,14 +8,12 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.PowerManager;
 import android.util.Log;
-
-import org.json.JSONArray;
-import org.json.JSONObject;
-
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 /**
  * The outbox, in one place, so the page's waiter and the alarm fallback cannot drift apart.
@@ -24,18 +22,17 @@ import java.net.URL;
  * request at a time, and reusing the socket means no TLS handshake per wake-up.
  */
 final class Box {
-
     private static final String TAG = "VIPA";
 
     /** The request in flight, so a network change can cancel it instead of waiting it out. */
     private static volatile HttpURLConnection current = null;
 
-    private Box() {
-    }
+    private Box() {}
 
     static void abort() {
         HttpURLConnection c = current;
-        if (c == null) return;
+        if (c == null)
+            return;
         try {
             c.disconnect();
         } catch (Throwable ignored) {
@@ -51,49 +48,47 @@ final class Box {
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL(base + path).openConnection();
-            Tls.relax(c);
+            Tls.configure(c);
             c.setConnectTimeout(connectMs);
             c.setReadTimeout(readMs);
             c.setUseCaches(false);
             c.setRequestProperty("Connection", "keep-alive");
-            current = c;
+            if (path.startsWith("/api/wait"))
+                current = c;
             int code = c.getResponseCode();
             if (code != 200) {
                 c.disconnect();
                 return null;
             }
             InputStream in = c.getInputStream();
-            String body = read(in);          // closes the stream, keeps the socket pooled
+            String body = read(in); // closes the stream, keeps the socket pooled
             return new JSONObject(body);
         } catch (Exception e) {
-            if (c != null) c.disconnect();
+            if (c != null)
+                c.disconnect();
             throw e;
         } finally {
-            current = null;
+            if (current == c)
+                current = null;
         }
     }
 
     /** Apply one response: advance the cursor, notify if nobody is looking. */
-    static void consume(Context ctx, JSONObject o) {
-        if (o == null) return;
+    static synchronized void consume(Context ctx, JSONObject o) {
+        if (o == null)
+            return;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("vipa", 0);
             // Presence, not value: 0 is a real cursor (the box was just emptied).
             int last = sp.contains("lastSeq") ? sp.getInt("lastSeq", 0) : -1;
             int seq = o.optInt("last", 0);
-            if (seq < last) {                 // the box went backwards: start from zero
-                last = 0;
-                sp.edit().putInt("lastSeq", 0).apply();   // persist it even if nothing arrives
-            }
+            if (seq <= last)
+                return;
             JSONArray arr = o.optJSONArray("messages");
-            if (arr == null || arr.length() == 0) return;
+            if (arr == null || arr.length() == 0)
+                return;
             sp.edit().putInt("lastSeq", seq).apply();
             Log.i(TAG, "poll seq=" + seq + " last=" + last);
-
-            // -1 means this copy has never synced at all (fresh install). Only then is a
-            // backlog allowed to pass silently; every later message, including the first
-            // one after a Clear, speaks.
-            if (last < 0) return;
 
             String text = null;
             for (int k = arr.length() - 1; k >= 0; k--) {
@@ -103,8 +98,10 @@ final class Box {
                     break;
                 }
             }
-            if (text == null) return;
-            if (MainActivity.visible && isScreenOn(ctx)) return;
+            if (text == null)
+                return;
+            if (MainActivity.visible && isScreenOn(ctx))
+                return;
             notify(ctx, text);
         } catch (Throwable t) {
             Log.i(TAG, "consume FAIL " + t);
@@ -122,10 +119,11 @@ final class Box {
 
     /** /sdcard/vipa-notify.<ext> if present, else the system default. */
     private static android.net.Uri notificationSound() {
-        for (String n : new String[]{"vipa-notify.wav", "vipa-notify.mp3",
-                                     "vipa-notify.m4a", "vipa-notify.ogg"}) {
+        for (String n :
+            new String[] {"vipa-notify.wav", "vipa-notify.mp3", "vipa-notify.m4a", "vipa-notify.ogg"}) {
             java.io.File f = new java.io.File("/sdcard/" + n);
-            if (f.exists() && f.length() > 0) return android.net.Uri.fromFile(f);
+            if (f.exists() && f.length() > 0)
+                return android.net.Uri.fromFile(f);
         }
         return null;
     }
@@ -133,40 +131,41 @@ final class Box {
     private static void notify(Context ctx, String text) {
         try {
             NotificationManager nm =
-                    (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+                (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             Intent open = new Intent(ctx, MainActivity.class);
             open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             PendingIntent pi = PendingIntent.getActivity(ctx, 0, open, 0);
 
             String one = text.replace("\n", " ");
-            if (one.length() > 70) one = one.substring(0, 70) + "…";
+            if (one.length() > 70)
+                one = one.substring(0, 70) + "…";
 
             Notification.Builder nb = new Notification.Builder(ctx)
-                    .setSmallIcon(android.R.drawable.ic_dialog_info)
-                    .setContentTitle("vipa")
-                    .setContentText(one)
-                    .setStyle(new Notification.BigTextStyle().bigText(text))
-                    .setContentIntent(pi)
-                    .setAutoCancel(true)
-                    .setWhen(System.currentTimeMillis());
+                                          .setSmallIcon(android.R.drawable.ic_dialog_info)
+                                          .setContentTitle("vipa")
+                                          .setContentText(one)
+                                          .setStyle(new Notification.BigTextStyle().bigText(text))
+                                          .setContentIntent(pi)
+                                          .setAutoCancel(true)
+                                          .setWhen(System.currentTimeMillis());
             android.net.Uri snd = notificationSound();
-            if (snd != null) nb.setSound(snd);
+            if (snd != null)
+                nb.setSound(snd);
             // The notification asks for the same pattern; the direct call below is what actually
             // runs on this handset, since the system only vibrates for notifications when its
             // own "vibrate on notification" setting is on.
-            long[] buzz = {0, 450};          // one pulse, once
+            long[] buzz = {0, 450}; // one pulse, once
             nb.setVibrate(buzz);
             nm.notify(3000, nb.build());
 
-            android.os.Vibrator v =
-                    (android.os.Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
+            android.os.Vibrator v = (android.os.Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
             if (v != null) {
                 v.vibrate(buzz, -1);
                 Log.i(TAG, "vibrate once (" + buzz[1] + "ms)");
             } else {
                 Log.i(TAG, "vibrate: no vibrator service");
             }
-            Log.i(TAG, "notified: " + one);
+            Log.i(TAG, "notified");
         } catch (Throwable t) {
             Log.i(TAG, "notify FAIL " + t);
         }

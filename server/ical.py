@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Keep the phone's calendar cache warm, and speak 30 minutes before an event.
 
-Two jobs, one process, run every minute by launchd:
+Two jobs, one process, run every minute by the server:
 
   1. fetch the iCal feed (conditional GET — a few hundred bytes when nothing changed),
-     expand recurrences, and write ~/.hermes/vipa/now.json
-  2. for every event starting in 25..35 minutes, POST one line to the phone once
-     (a ledger in ~/.hermes/vipa/notified.json keeps it from repeating)
+     expand recurrences, and write ~/.vipa/data/now.json
+  2. for every event starting in 0..30 minutes, queue one notification
+     (a ledger in ~/.vipa/data/notified.json keeps it from repeating)
 
-No agent, no browser. The secret feed URLs live in ~/.hermes/.env as VIPA_ICS_URL (or
+No agent, no browser. The secret feed URLs live in ~/.vipa/settings.json as VIPA_ICS_URL (or
 VIPA_ICS_URLS for more than one calendar) and are never written into this repository.
 """
 
@@ -23,29 +23,22 @@ import sys
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-HOME = os.path.expanduser("~/.hermes")
-CACHE = os.path.join(HOME, "vipa", "now.json")
-LEDGER = os.path.join(HOME, "vipa", "notified.json")
+import store
+
+HOME = str(store.DATA)
+CACHE = os.path.join(HOME, "now.json")
+LEDGER = os.path.join(HOME, "notified.json")
 TZ = dt.timezone(dt.timedelta(hours=9))
 
-WINDOW_BEFORE = (25, 35)      # minutes before an event to speak
+WINDOW_BEFORE = (0, 30)  # minutes before an event to speak
 
 
 def _env(name: str) -> str:
-    v = os.environ.get(name, "").strip()
-    if v:
-        return v
-    try:
-        with open(os.path.join(HOME, ".env"), encoding="utf-8") as f:
-            for line in f:
-                if line.startswith(name + "="):
-                    return line.split("=", 1)[1].strip().strip('"').strip("'")
-    except OSError:
-        pass
-    return ""
+    return store.conf().get(name, "")
 
 
 # ---------------------------------------------------------------- ical
+
 
 def _unfold(text: str) -> list[str]:
     out: list[str] = []
@@ -159,6 +152,7 @@ def expand(events: list[dict], start: dt.datetime, end: dt.datetime) -> list[dic
             continue
         try:
             from dateutil.rrule import rrulestr
+
             rule = rrulestr(e["rrule"], dtstart=s)
             skip = set(e.get("exdate") or [])
             for occ in rule.between(start - dur, end, inc=True):
@@ -167,7 +161,9 @@ def expand(events: list[dict], start: dt.datetime, end: dt.datetime) -> list[dic
                 if (e.get("uid"), occ) in overridden:
                     continue
                 if occ < end and occ + dur > start:
-                    out.append(dict(e, start=occ, end=occ + dur, recurrence_id=occ.isoformat()))
+                    out.append(
+                        dict(e, start=occ, end=occ + dur, recurrence_id=occ.isoformat())
+                    )
         except Exception:
             continue
     out.sort(key=lambda x: x["start"])
@@ -176,8 +172,8 @@ def expand(events: list[dict], start: dt.datetime, end: dt.datetime) -> list[dic
 
 # ---------------------------------------------------------------- io
 
-FETCH_STAMP = os.path.join(HOME, "vipa", "ical.stamp")
-ICAL_CACHE = os.path.join(HOME, "vipa", "ical.ics")
+FETCH_STAMP = os.path.join(HOME, "ical.stamp")
+ICAL_CACHE = os.path.join(HOME, "ical.ics")
 
 
 def feeds() -> list[str]:
@@ -194,7 +190,7 @@ def feeds() -> list[str]:
 def feed_names(urls: list[str]) -> list[str]:
     """A short name per feed, so the phone can tell one calendar from another.
 
-    VIPA_ICS_NAMES ("me,kiei") names them in the same order as VIPA_ICS_URLS; without
+    VIPA_ICS_NAMES ("personal,work") names them in the same order as VIPA_ICS_URLS; without
     it the first is "me" and the rest are "cal2", "cal3". The name travels with every
     event into now.json and the day screen colours a row by it.
     """
@@ -214,8 +210,10 @@ def _feed_paths(i: int) -> tuple[str, str]:
     if i == 0:
         return FETCH_STAMP, ICAL_CACHE
     n = i + 1
-    return (os.path.join(HOME, "vipa", "ical-%d.stamp" % n),
-            os.path.join(HOME, "vipa", "ical-%d.ics" % n))
+    return (
+        os.path.join(HOME, "ical-%d.stamp" % n),
+        os.path.join(HOME, "ical-%d.ics" % n),
+    )
 
 
 # Google's secret iCal address answers 200 with `no-store` and no ETag/Last-Modified,
@@ -224,8 +222,9 @@ def _feed_paths(i: int) -> tuple[str, str]:
 GZIP_OK = True
 
 
-def fetch_ics(url: str, stamp: str, cache: str, label: str = "ical",
-              timeout: int = 30) -> str | None:
+def fetch_ics(
+    url: str, stamp: str, cache: str, label: str = "ical", timeout: int = 30
+) -> str | None:
     """Full GET. gzip when offered; None when the feed is unchanged or unreachable."""
     global GZIP_OK
     headers = {"User-Agent": "vipa/1.0"}
@@ -250,7 +249,9 @@ def fetch_ics(url: str, stamp: str, cache: str, label: str = "ical",
     else:
         body = raw.decode("utf-8", "replace")
 
-    print("%s: fetched %d bytes%s" % (label, len(raw), " (gzip)" if enc == "gzip" else ""))
+    print(
+        "%s: fetched %d bytes%s" % (label, len(raw), " (gzip)" if enc == "gzip" else "")
+    )
 
     os.makedirs(os.path.dirname(stamp), mode=0o700, exist_ok=True)
     with open(stamp, "w") as f:
@@ -276,30 +277,41 @@ def fetch_due(stamp: str = FETCH_STAMP) -> bool:
 
 
 def write_cache(events: list[dict]) -> None:
-    now = dt.datetime.now(TZ)
+    now = store.now()
     horizon = now + dt.timedelta(days=7)
     inst = expand(events, now - dt.timedelta(hours=6), horizon)
     seen = set()
-    rows = [{
-        "uid": e.get("uid"),
-        "feed": int(e.get("feed") or 0),
-        "name": e.get("name") or "me",
-        "start": e["start"].isoformat(),
-        "end": (e.get("end") or e["start"]).isoformat(),
-        "summary": e.get("summary") or "(no title)",
-        "location": e.get("location") or "",
-        "all_day": bool(e.get("all_day")),
-    } for e in inst if not ((e.get("uid"), e["start"]) in seen or seen.add((e.get("uid"), e["start"])))]
+    rows = [
+        {
+            "uid": e.get("uid"),
+            "feed": int(e.get("feed") or 0),
+            "name": e.get("name") or "me",
+            "start": e["start"].isoformat(),
+            "end": (e.get("end") or e["start"]).isoformat(),
+            "summary": e.get("summary") or "(no title)",
+            "location": e.get("location") or "",
+            "all_day": bool(e.get("all_day")),
+        }
+        for e in inst
+        if not (
+            (e.get("uid"), e["start"]) in seen or seen.add((e.get("uid"), e["start"]))
+        )
+    ]
     tmp = CACHE + ".tmp"
     os.makedirs(os.path.dirname(CACHE), mode=0o700, exist_ok=True)
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"updated": now.isoformat(), "events": rows}, f, ensure_ascii=False, indent=1)
+        json.dump(
+            {"updated": now.isoformat(), "events": rows},
+            f,
+            ensure_ascii=False,
+            indent=1,
+        )
     os.chmod(tmp, 0o600)
     os.replace(tmp, CACHE)
 
 
 def maybe_notify(events: list[dict]) -> None:
-    now = dt.datetime.now(TZ)
+    now = store.now()
     try:
         ledger = json.load(open(LEDGER, encoding="utf-8"))
     except Exception:
@@ -318,7 +330,7 @@ def maybe_notify(events: list[dict]) -> None:
         text = "%s %s（30分前）" % (hhmm, e.get("summary") or "予定")
         if e.get("location"):
             text += " " + e["location"][:24]
-        push(text)
+        push(text, key)
         ledger[key] = now.isoformat()
         changed = True
     if changed:
@@ -329,23 +341,18 @@ def maybe_notify(events: list[dict]) -> None:
         os.replace(tmp, LEDGER)
 
 
-def push(text: str, port: int | None = None) -> None:
-    port = port or int(_env("VIPA_PORT") or 8099)
-    body = json.dumps({"text": text}).encode()
-    req = urllib.request.Request("http://127.0.0.1:%d/api/push" % port, data=body,
-                                 headers={"Content-Type": "application/json"})
-    try:
-        urllib.request.urlopen(req, timeout=8).read()
-    except Exception as e:
-        print("push failed: %s" % e, file=sys.stderr)
+def push(text, key):
+    with store.db(True) as c:
+        store.post(c, "event:" + key, "assistant", text)
 
 
 # ---------------------------------------------------------------- main
 
+
 def main() -> int:
     urls = feeds()
     if not urls:
-        print("VIPA_ICS_URL is not set (~/.hermes/.env)", file=sys.stderr)
+        print("VIPA_ICS_URL is not set (~/.vipa/settings.json)", file=sys.stderr)
         return 2
 
     names = feed_names(urls)

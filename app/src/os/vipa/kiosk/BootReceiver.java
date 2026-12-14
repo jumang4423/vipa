@@ -1,4 +1,4 @@
-package os.vipa.kiosk;
+package os.vipa.life;
 
 import android.app.AlarmManager;
 import android.app.PendingIntent;
@@ -24,8 +24,8 @@ public class BootReceiver extends BroadcastReceiver {
             AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
             Intent pi = new Intent(c, PollReceiver.class);
             PendingIntent p = PendingIntent.getBroadcast(c, 0, pi, 0);
-            am.setRepeating(AlarmManager.RTC_WAKEUP,
-                    System.currentTimeMillis() + 60 * 1000L, 5 * 60 * 1000L, p);
+            am.setRepeating(
+                AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 60 * 1000L, 5 * 60 * 1000L, p);
         } catch (Throwable ignored) {
         }
     }

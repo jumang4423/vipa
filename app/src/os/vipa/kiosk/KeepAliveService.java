@@ -1,4 +1,4 @@
-package os.vipa.kiosk;
+package os.vipa.life;
 
 import android.app.Notification;
 import android.app.Service;
@@ -18,7 +18,6 @@ import android.util.Log;
  * kiosk is fullscreen and the shade is not part of the screen.
  */
 public class KeepAliveService extends Service {
-
     private static final String TAG = "VIPA";
     private static final int ID = 1;
 
@@ -26,10 +25,10 @@ public class KeepAliveService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         try {
             Notification n = new Notification.Builder(this)
-                    .setSmallIcon(android.R.drawable.ic_dialog_info)
-                    .setContentTitle("vipa")
-                    .setOngoing(true)
-                    .build();
+                                 .setSmallIcon(android.R.drawable.ic_dialog_info)
+                                 .setContentTitle("vipa")
+                                 .setOngoing(true)
+                                 .build();
             startForeground(ID, n);
         } catch (Throwable t) {
             Log.i(TAG, "foreground FAIL " + t);

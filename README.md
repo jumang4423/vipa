@@ -1,102 +1,61 @@
-![vipa](app/src/os/vipa/kiosk/assets/header.png)
+# VIPA
 
-# vipa
+**KYF39を、外を歩くための静かな電話に。** 音声かテンキーでDotに用事を頼み、予定や食事を確認できます。必要な判断は短く返し、雑学や順位争いは普段のDotsに残します。この方針はVIPA経由の会話だけに適用します。
 
-**vipa** is *vipassanā*, cut short. A flip phone that carries nothing, and an agent at home
-that decides what may reach it.
+## Dotsにセットアップを頼む
 
-## Why
+[Dotsを開いて](https://chatgpt.com/dots)、次の文をそのまま送ってください。新規導入の初期状態はテキストのみです。音声、カレンダー、定期通知は後から追加できます。
 
-Almost everything that reaches a phone is story: what a crowd finds interesting, what a
-screen wants you to compare, what a number says about your standing. None of it is
-sensation. All of it is a demand.
-
-vipa blocks the dynamics that collective fictions generate — rank, comparison, consensus
-pressure, the race for standing — without arguing with them. What is left is what a life
-actually owes to society: a deadline, a person waiting for an answer, a commitment, a change
-that alters today's plan. That, and nothing else.
-
-It is for real sensation, plain ethics, peace and stability. Not productivity, not
-minimalism, not resistance — resistance stays in the same arena, and the point is to leave.
-
-## How it works
-
-```mermaid
-flowchart LR
-    W["the world<br/>feeds · mail · cron"] --> H["Hermes<br/>+ criteria.md"]
-    H -- "owed today" --> P["KYF39<br/>one screen, four keys"]
-    H -- "everything else" --> D["dropped<br/>stays at home"]
-    P -. "holds one request open" .-> H
+```text
+https://github.com/jumang4423/vipa を自分のMacとUSB接続したKYF39にセットアップして。
+README.md と INSTALL.md を読み、既存の設定・記録を保護して、実行できる作業は自分で進めて。
+server/DOT.md の受信タスクを1つだけ作り、VIPA ping → VIPA pong が端末に届くまで確認して。
+秘密情報はチャットに出さず、本人のログイン・承認・端末操作が必要なときだけ案内して。
+Macを操作できない場合は、ローカルで実行するコマンドを一段階ずつ案内して。
 ```
 
-One process, no second server: the plugin inside Hermes is the only door. The phone has no
-push channel (no GMS), so it keeps one request open and the server answers it the moment there
-is something: instant delivery, and 360 wake-ups a day instead of 17,280. It goes through the one
-URL in `/sdcard/vipa.url` (so a SIM changes nothing) and drops to the machine's own address only
-while that URL is down.
+**必要なもの** は、起動中でログイン済みのMac、USBデバッグが使えるKYF39、固定HTTPSドメインのあるngrokアカウント、カスタムOAuth MCPとイベント実行に対応したDotです。動作確認はAndroid 5.1.1、時刻は日本時間です。MacやUSBへのアクセスがないクラウド上のDot単体では端末の設定はできません。
 
-## Three screens
+## Set up with a Dot
 
-Three keys: **Voice** (top left) records, **Switch** (top right) turns the page — thread →
-routine → health → thread — **Clear** (bottom right) asks once, then starts a new session and empties the screen, and **Text** (bottom left) opens the phone's own Japanese input
-(iWnn), for when you cannot speak, like on a train. Type with the keypad, `Done` sends,
-`BACK` closes. No custom keyboard: it is the one the handset already ships.
+Give your Dot this repository and ask it to follow [INSTALL.md](INSTALL.md) on your Mac. It includes the commands, approval steps, recovery instructions and checks. The event task is in [server/DOT.md](server/DOT.md). You need a Mac that stays awake, a USB debugging capable KYF39, your own stable ngrok HTTPS origin and a Dot with custom OAuth MCP and event tasks. A Dot without local access can guide you through the Mac steps.
 
-- **the thread** — what the agent decided to send. Empty means empty: it says "No messages"
-  and nothing else.
-- **the day** — the routine from `hermes-plugin/vipa/schedule.json`: the item you are in,
-  a NOW chip on it, a dot on the axis where the clock is, scrolling like the thread.
-- **the body** — today only: weight, meals with calories, mood, sleep, steps.
-  Say it once and it is kept; ask the agent about any past day and it reads the file. The
-  screen itself never shows yesterday: the point is to be here now, not to browse a record.
+### Quick start
 
-The same routine is part of the agent's instructions, so "what's next?" is answered from
-the same list you are looking at. The agent is told it is not a schedule to manage.
+Install Git, uv, ngrok and Android platform tools. Sign in to ngrok locally. Run these commands on the Mac that will host VIPA. Replace the example origin with your own.
 
-## Requirements
-
-- **Hermes** on a machine that stays on
-- a **KYF39** flip phone — it can do very little, and its battery lasts about ten days
-- a **Groq API key** — the phone has no usable keyboard, so voice is its only input
-- **ngrok** — only to reach it from outside the house
-
-## Install
-
-Tell Hermes:
-
-```
-https://github.com/jumang4423/vipa — read README.md and INSTALL.md, then run install.sh to the end.
+```sh
+git clone https://github.com/jumang4423/vipa.git
+cd vipa
+./vipa doctor
+./vipa setup https://YOUR-DOMAIN.ngrok-free.dev
 ```
 
-That is all. The agent installs the plugin, the platform config, the phone app and, if you
-ask, the ngrok tunnel. Then it hands you one line, because the gateway has to restart and
-Hermes refuses that from inside its own session:
+1. Add the printed MCP URL in [ChatGPT Plugins](https://chatgpt.com/plugins) with OAuth. Run `./vipa approve` on your Mac while the pairing page is open. Enter its code locally and choose Continue.
+2. Create the [VIPA inbox task](server/DOT.md) once. Confirm it is monitoring in [Scheduled](https://chatgpt.com/scheduled).
+3. Connect one authorized KYF39. Run `./vipa check`, then `./vipa pair`. Allow network use on the handset.
+4. Send **VIPA ping** from Text on the phone. Expect **VIPA pong**. The separate `./vipa ping` command tests the server and Dot without using the handset keyboard.
+5. Optionally run `./vipa options` privately on the Mac to enable voice or calendars. Use [INSTALL.md](INSTALL.md) for daily routines and reminders.
 
-```
-cd ~/vipa && ./restart.sh
-```
+### What leaves the phone
 
-Two seconds later `/tmp/vipa-restart.txt` says `ok`. Nothing else is manual.
+The app connects over HTTPS through ngrok to a single-owner Mac service. The Mac stores records in SQLite under `~/.vipa`. Dot receives the current message and up to six recent messages. Voice sends recordings to Groq for transcription. The plugin can read body records, routines and configured calendar and task data. Review [privacy and access](INSTALL.md#privacy-and-access) before connecting.
 
-## How it decides
+| Key | Action |
+| --- | --- |
+| Voice | Start or stop recording. Closing the phone cancels it. Japanese and English are supported. |
+| Switch | Cycle through chat, today's plan and body records. |
+| Text | Type with the handset keyboard. |
+| Clear | Close the current thread. Saved records, prior history and reminders remain. |
 
-One question, and `hermes-plugin/vipa/criteria.md` is that question written out:
+The phone fetches the latest 16 messages first. Press Up at the top for older ones. Voice targets 16 kbps and resumes long uploads in 64 KiB parts. Dots may take time to answer. The flower shows elapsed waiting time. Scheduled delivery may be late. Use another channel for emergencies.
 
-> Does this ask you to do something in the world today — or does it ask you to look at the
-> phone?
+### Project map
 
-If nothing is owed, nothing is sent. Silence is the default. The agent reads `philosophy.md`
-and `criteria.md` as part of its instructions; edit them and restart, and the next session
-carries the new rules.
-
-## What the phone will never show
-
-- a sentence cut in half — long answers are shown in full and scroll
-- a count, a rank, a streak, a score
-- a notice about itself
-
-## Status
-
-The door works. Enforcement is still the agent's judgement, not a mechanism: there is no
-classifier and no audit log yet. See [INSTALL.md](INSTALL.md) for endpoints, settings and
-troubleshooting.
+| Path | Purpose |
+| --- | --- |
+| [vipa](vipa) | Setup, diagnostics, pairing and testing |
+| [app/](app/) | Signed APK, Android source and local WebView interface |
+| [server/](server/) | Mac service, MCP, storage and tests |
+| [criteria](server/criteria.md) and [philosophy](server/philosophy.md) | Rules read by the Dot on each VIPA request |
+| [INSTALL.md](INSTALL.md) | Setup, maintenance, privacy and troubleshooting |

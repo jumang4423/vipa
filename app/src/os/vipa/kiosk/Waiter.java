@@ -1,9 +1,8 @@
-package os.vipa.kiosk;
+package os.vipa.life;
 
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.Log;
-
 import org.json.JSONObject;
 
 /**
@@ -15,23 +14,22 @@ import org.json.JSONObject;
  * thread notifies the user. That is the whole trick: no push service, and no polling.
  */
 final class Waiter {
-
     private static final String TAG = "VIPA";
     private static final long STALE = 20 * 60 * 1000L;
 
     private static final long RETRY_MIN = 5000L;
-    private static final long RETRY_MAX = 30000L;
+    private static final long RETRY_MAX = 300000L;
 
     private static Thread thread;
     private static volatile long lastOk = 0L;
     private static volatile boolean nudge = false;
 
-    private Waiter() {
-    }
+    private Waiter() {}
 
     /** Wi-Fi came back (or went away): drop whatever is in flight and ask again at once. */
-    static void wake() {
+    static synchronized void wake() {
         nudge = true;
+        Waiter.class.notifyAll();
         Box.abort();
     }
 
@@ -42,8 +40,10 @@ final class Waiter {
 
     static void ensure(Context c) {
         synchronized (Waiter.class) {
-            if (thread != null && thread.isAlive()) return;
+            if (thread != null && thread.isAlive())
+                return;
             MainActivity.initServer(c);
+            Outbox.kick(c);
             final Context app = c.getApplicationContext();
             thread = new Thread(new Runnable() {
                 public void run() {
@@ -59,17 +59,13 @@ final class Waiter {
     private static void loop(Context app) {
         long backoff = 0;
         while (true) {
+            if (nudge) { backoff = 0; nudge = false; }
             // A missed connectivity broadcast must not leave the Wi-Fi radio awake with no AP.
             MainActivity.updateWifiLock(app);
             // While the page holds its own request, this one stands down: two requests a minute
             // doubles the traffic. If the page ever dies, STALE lets the alarm take over.
-            // While running on the fallback, look for the tunnel once per hold so the phone
-            // goes back to the normal entrance by itself.
-            if (MainActivity.onLan) {
-                MainActivity.chooseBase();
-            }
             if (MainActivity.visible) {
-                sleep(3000);
+                sleep(60000);
                 continue;
             }
             try {
@@ -78,28 +74,26 @@ final class Waiter {
                 int hold = MainActivity.holdSeconds();
                 long t0 = System.currentTimeMillis();
                 Log.i(TAG, "hold since=" + last + " for " + hold + "s");
-                JSONObject o = Box.get("/api/wait?since=" + last + "&timeout=" + hold,
-                        12000, (hold + 30) * 1000);
+                JSONObject o =
+                    Box.get("/api/wait?since=" + last + "&timeout=" + hold, 12000, (hold + 30) * 1000);
                 Log.i(TAG, "hold done " + (System.currentTimeMillis() - t0) + "ms");
+                if (o == null) { // 502/503 from the tunnel: do not hammer it
+                    throw new java.io.IOException("Unavailable");
+                }
                 lastOk = System.currentTimeMillis();
                 backoff = 0;
-                if (o == null) {                 // 502/503 from the tunnel: do not hammer it
-                    sleep(5000);
-                    continue;
-                }
                 Box.consume(app, o);
             } catch (Throwable t) {
-                backoff = backoff == 0 ? 5000 : Math.min(backoff * 2, 300000);
+                backoff = backoff == 0 ? RETRY_MIN : Math.min(backoff * 2, RETRY_MAX);
                 Log.i(TAG, "wait FAIL " + t + " retry in " + backoff + "ms");
-                MainActivity.chooseBase();      // tunnel down? fall back; tunnel back? return
                 sleep(backoff);
             }
         }
     }
 
-    private static void sleep(long ms) {
+    private static synchronized void sleep(long ms) {
         try {
-            Thread.sleep(ms);
+            if (!nudge) Waiter.class.wait(ms);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }

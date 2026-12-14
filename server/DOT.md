@@ -33,8 +33,11 @@ Use vipa_notify at most once with that same request_id, reason, short text in th
 | Japan time | Reason | Additional instruction |
 | --- | --- | --- |
 | 07:00 | morning | Use vipa_routine. Include timed calendar commitments, open Google Tasks due today and weather relevant to today's plans if configured. Skip missing sources. Three lines maximum. |
-| 14:00 | meal_check | Use vipa_day. Ask only about clearly missing breakfast or lunch. Stay silent if both are logged or uncertain. |
-| 19:00 | evening | Ask once how the owner feels. Do not infer or record an answer. |
+| 16:00 | meal_check | Use vipa_day. Ask only about clearly missing breakfast or lunch. Stay silent if both are logged or uncertain. |
+| 18:00 | nutrition | Only if requested, review 14 days of actual meals for repeated gaps that a simple dinner can address. Respect dietary preferences. Skip uncertain, incomplete or already addressed patterns. No diagnosis or scoring. |
+| 20:15 | evening | Check recent body records. Ask one useful question only for a meaningful change or unusual omission. Never repeat a prompt. |
+
+Optional `quiet_hours` in the private `data/schedule.json` accepts pairs of Japan times, e.g. `[["07:15","08:30"],["21:00","07:00"]]`. Start is inclusive. End is exclusive. Ordinary notices stay in history and calendar alerts are muted. Explicit reminders and direct replies still work. After editing, sync the phone to replace offline alarms.
 
 The phone schedules synced reminders and calendar alerts locally. The Mac keeps matching messages in the inbox. Do not duplicate those jobs. The server verifies the current policy revision and request ID before accepting a reply or record. A proactive notification always requires a separate vipa_criteria read. The read expires after ten minutes or when the policy changes. Editing this template does not update saved cloud tasks.
 

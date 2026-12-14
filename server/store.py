@@ -126,9 +126,42 @@ def pending(c):
     ).fetchone()[0]
 
 
+def quiet(at, routine):
+    minute = at.astimezone(TZ).strftime("%H:%M")
+    windows = routine.get("quiet_hours", [])
+    if not isinstance(windows, list):
+        return False
+    for pair in windows:
+        if not isinstance(pair, list) or len(pair) != 2:
+            continue
+        if not all(
+            isinstance(x, str)
+            and len(x) == 5
+            and x[2] == ":"
+            and x[:2].isdigit()
+            and x[3:].isdigit()
+            and x[:2] < "24"
+            and x[3:] < "60"
+            for x in pair
+        ):
+            continue
+        start, end = pair
+        if start <= minute < end or (start > end and (minute >= start or minute < end)):
+            return True
+    return False
+
+
 def wire_message(row):
     msg = dict(row)
     key = msg.pop("key")
+    if key.startswith(("daily:", "notice:", "event:")):
+        current = now()
+        routine = schedule(str(current.date()), [])
+        if quiet(current, routine) or (
+            "ts" in msg
+            and quiet(dt.datetime.fromtimestamp(msg["ts"] / 1000, TZ), routine)
+        ):
+            msg["quiet"] = True
     if key.startswith(("event:", "alarm:")):
         msg["alert_id"] = digest(key)
     if key.startswith("event:"):

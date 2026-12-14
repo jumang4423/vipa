@@ -1398,3 +1398,60 @@ def test_task_count_bounded(monkeypatch, state):
             assert not calls and not inbox["messages"]
         else:
             assert calls == ["task"] and inbox["pending"]
+
+
+def test_private_quiet_hours(monkeypatch):
+    import sync
+
+    routine = dict(items=[], quiet_hours=[["21:00", "07:00"], ["07:15", "08:30"]])
+    (s.DATA / "schedule.json").write_text(json.dumps(routine))
+    base = s.now()
+    for h, m, expected in [
+        (6, 59, True),
+        (7, 0, False),
+        (7, 14, False),
+        (7, 15, True),
+        (8, 29, True),
+        (8, 30, False),
+        (20, 59, False),
+        (21, 0, True),
+        (0, 0, True),
+    ]:
+        assert s.quiet(base.replace(hour=h, minute=m), routine) is expected
+    now = base.replace(hour=7, minute=20)
+    monkeypatch.setattr(s, "now", lambda: now)
+    event = dict(
+        start=now.replace(hour=8, minute=0).isoformat(),
+        end=now.replace(hour=9).isoformat(),
+        summary="meeting",
+        all_day=False,
+    )
+    monkeypatch.setattr(s, "calendar_events", lambda: [event])
+    with s.db(True) as c:
+        c.execute(
+            "insert into alarms values ('a',?,'alarm',0)", (now.timestamp() + 600,)
+        )
+        plan = sync.bundle(c, None)["plan"]
+        assert [x["text"] for x in plan["alerts"]] == ["alarm"]
+        assert plan["days"][s.day()]["items"][0]["title"] == "meeting"
+        for reason, urgent in [
+            ("nutrition", True),
+            ("commitment", False),
+            ("deadline", True),
+        ]:
+            notice = a.Notify(
+                reason=reason,
+                urgent=urgent,
+                text=reason,
+                request_id=reason,
+                evidence="confirmed",
+            )
+            assert a.notify(c, notice) == "queued"
+            assert a.notify(c, notice).startswith("duplicate")
+        s.post(c, "reply:owner", "assistant", "reply")
+        assert [m.get("quiet", False) for m in s.inbox(c, 0)["messages"]] == [
+            True,
+            True,
+            False,
+            False,
+        ]

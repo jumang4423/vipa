@@ -82,3 +82,10 @@ Never clear the cache on an empty result that contradicts this active run.
 If visibility is partial, a tool is unavailable or timing is uncertain, skip
 the sync and continue the original check. Never edit schedules from this check.
 The cache cannot authorize a notification or a change to the owner's records.
+
+Honor quiet_hours from vipa_routine when configured. Do not interrupt meditation
+or sleep. Only mark an obligation urgent if verified evidence shows it cannot
+wait until quiet hours end. Never mark a scheduled daily check urgent.
+Only an explicitly requested nutrition check may offer one practical food
+adjustment based on a sustained pattern in actual records. Do not infer a
+deficiency from missing logs or turn a meal entry into advice.

@@ -10,7 +10,7 @@ import store as s
 
 INTERVAL = 1800
 GRACE = 180
-DAILY = ("morning", "meal_check", "evening")
+DAILY = ("morning", "meal_check", "nutrition", "evening")
 
 
 class Model(BaseModel):
@@ -165,6 +165,11 @@ def bundle(c, revision, messages=()):
         for e in events:
             start = dt.datetime.fromisoformat(e["start"])
             if not e["all_day"] and start > now and str(start.date()) in days:
+                # Omit the offline trigger, keeping the event in the calendar.
+                due = start - dt.timedelta(minutes=30)
+                routine = days[str(start.date())]
+                if s.quiet(due, routine) or (due <= now and s.quiet(now, routine)):
+                    continue
                 alerts.append(
                     dict(
                         id=s.digest(event_key(e)),

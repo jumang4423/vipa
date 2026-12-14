@@ -92,6 +92,7 @@ class Ping(Strict):
         "plan_changed",
         "morning",
         "meal_check",
+        "nutrition",
         "evening",
     ]
     text: Annotated[str, Field(min_length=1, max_length=180)]
@@ -124,6 +125,10 @@ class Change(Action):
 
 
 class Notify(Ping):
+    urgent: bool = Field(
+        default=False,
+        description="Only a verified obligation that cannot wait until quiet hours end. Never for daily checks.",
+    )
     request_id: Key
 
 
@@ -187,7 +192,7 @@ def missing(c):
     hours = [int(e["ts"].split(":")[0]) for e in meals]
     return [
         n
-        for n, a, b in [("breakfast", 4, 11), ("lunch", 11, 15)]
+        for n, a, b in [("breakfast", 4, 11), ("lunch", 11, 16)]
         if not any(a <= h < b for h in hours)
     ]
 
@@ -213,7 +218,7 @@ def notify(c, p):
             "daily:"
             + s.day()
             + ":"
-            + dict(morning="7", meal_check="14", evening="19")[p.reason]
+            + dict(morning="7", meal_check="14", evening="19").get(p.reason, p.reason)
         )
         if c.execute("select 1 from messages where key=?", (legacy,)).fetchone():
             return "duplicate: no new message queued"
@@ -224,8 +229,12 @@ def notify(c, p):
             key = "delivery-test:" + s.digest(p.request_id)
         else:
             key = "notice:" + s.day() + ":" + s.digest(normalized)
-    if c.execute("select 1 from messages where key=?", (key,)).fetchone():
+    if c.execute(
+        "select 1 from messages where key in (?,?)", (key, "urgent:" + key)
+    ).fetchone():
         return "duplicate: no new message queued"
+    if p.urgent and p.reason not in sync.DAILY and key.startswith("notice:"):
+        key = "urgent:" + key
     s.post(c, key, "assistant", p.text)
     c.execute("insert into notices values(?,?)", (token, time.time()))
     return "queued"

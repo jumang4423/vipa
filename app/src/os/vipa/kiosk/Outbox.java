@@ -55,11 +55,10 @@ final class Outbox {
                         if (code == 400 || code == 422 || code == 413 || code == 409) {
                             if (!file.renameTo(new File(file + ".failed")))
                                 throw new IOException();
-                            main.post(()
-                                          -> Toast
-                                                 .makeText(app, "Not sent. Please try again.",
-                                                     Toast.LENGTH_LONG)
-                                                 .show());
+                            main.post(() -> {
+                                MainActivity.sendStatus(true);
+                                Toast.makeText(app, "Not sent. Please try again.", Toast.LENGTH_LONG).show();
+                            });
                             continue;
                         }
                         throw new IOException("Send failed");
@@ -69,6 +68,7 @@ final class Outbox {
                 }
             } catch (Exception e) {
                 retry = true;
+                main.post(() -> MainActivity.sendStatus(false));
                 android.util.Log.i("VIPA", "Queued for retry: " + e.getClass().getSimpleName());
             } finally {
                 long pause = retry ? delay : 0;

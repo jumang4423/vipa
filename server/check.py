@@ -54,6 +54,9 @@ def check():
         ).fetchone()[0]
         print("route", cfg["route"], "active subscriptions", n)
         if cfg["route"] == "dot":
+            expiry = c.execute("select max(expires) from subscriptions").fetchone()[0]
+            if expiry and 0 < expiry - time.time() < 43200:
+                print("Inbox renewal overdue. Check Monitoring in Scheduled.")
             hint = sync.load()
             if hint and -60 <= (s.now() - hint.observed_at).total_seconds() < 7 * 86400:
                 print(

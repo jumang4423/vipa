@@ -187,7 +187,7 @@ async def wait(
             with s.db() as c:
                 res = s.inbox(c, max(since, 0))
                 remaining = until - time.monotonic()
-                if res["messages"] or remaining <= 0:
+                if res["messages"] or res.get("rewind") or remaining <= 0:
                     if plan is not None:
                         res.update(sync.bundle(c, plan, res["messages"]))
                     return res

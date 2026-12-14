@@ -30,6 +30,9 @@ import subprocess,json,os,shlex
 d=json.load(open(os.path.join(os.environ['VIPA_HOME'],'settings.json')))
 cmd=shlex.join(['am','broadcast','-n','os.vipa.life/.Pair','--es','base',d['url'],'--es','token',d['phone']])
 r=subprocess.run(['adb','shell','sh'],input=cmd+'\nexit\n',capture_output=True,text=True,timeout=20)
+if 'result=2' in r.stdout:
+    subprocess.run(['adb','shell','am','start','-n','os.vipa.life/.MainActivity'],check=True)
+    raise SystemExit("Unsent items belong to the previous pairing. Finish sending there before switching.")
 if 'result=1' not in r.stdout:raise SystemExit("Device pairing failed")
 PY
 adb shell am start -n os.vipa.life/.MainActivity

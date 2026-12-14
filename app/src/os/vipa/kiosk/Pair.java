@@ -11,6 +11,11 @@ public final class Pair extends BroadcastReceiver {
         SharedPreferences sp = c.getSharedPreferences("vipa", 0);
         boolean changed =
             !base.equals(sp.getString("base", "")) || !token.equals(sp.getString("auth", ""));
+        // A token rotation can also mean a different owner on the same domain.
+        if (changed && Outbox.files(c).length > 0) {
+            setResultCode(2);
+            return;
+        }
         if (sp.edit().putString("base", base).putString("auth", token).commit()) {
             if (changed) {
                 sp.edit().remove("lastSeq").commit();

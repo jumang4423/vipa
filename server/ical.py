@@ -21,6 +21,8 @@ import os
 import re
 import sys
 import urllib.request
+import tempfile
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 import sync
@@ -63,7 +65,7 @@ def _prop(line: str) -> tuple[str, dict, str]:
 
 
 def _when(params: dict, value: str) -> tuple[dt.datetime | None, bool]:
-    """Return (aware datetime in JST, all_day)."""
+    """Keep the event zone through recurrence expansion, then render in Japan time."""
     value = value.strip()
     if params.get("VALUE", "").upper() == "DATE" or re.fullmatch(r"\d{8}", value):
         try:
@@ -81,7 +83,11 @@ def _when(params: dict, value: str) -> tuple[dt.datetime | None, bool]:
         return None, False
     if z:
         return d.replace(tzinfo=dt.timezone.utc).astimezone(TZ), False
-    return d.replace(tzinfo=TZ), False
+    zone = params.get("TZID", "").strip('"')
+    try:
+        return d.replace(tzinfo=ZoneInfo(zone) if zone else TZ), False
+    except (ZoneInfoNotFoundError, ValueError):
+        return None, False
 
 
 def parse_events(text: str) -> list[dict]:
@@ -92,7 +98,9 @@ def parse_events(text: str) -> list[dict]:
             continue
         if line == "END:VEVENT":
             in_event = False
-            if cur.get("start"):
+            if cur.get("start") or (
+                cur.get("status") == "CANCELLED" and cur.get("recurrence_id")
+            ):
                 events.append(cur)
             cur = {}
             continue
@@ -139,7 +147,7 @@ def expand(events: list[dict], start: dt.datetime, end: dt.datetime) -> list[dic
     overridden = set()
     for e in events:
         if e.get("recurrence_id") and e.get("uid"):
-            overridden.add((e["uid"], e["recurrence_id"]))
+            overridden.add((e.get("feed"), e["uid"], e["recurrence_id"]))
 
     out = []
     for e in events:
@@ -159,7 +167,7 @@ def expand(events: list[dict], start: dt.datetime, end: dt.datetime) -> list[dic
             for occ in rule.between(start - dur, end, inc=True):
                 if occ in skip:
                     continue
-                if (e.get("uid"), occ) in overridden:
+                if (e.get("feed"), e.get("uid"), occ) in overridden:
                     continue
                 if occ < end and occ + dur > start:
                     out.append(
@@ -167,6 +175,10 @@ def expand(events: list[dict], start: dt.datetime, end: dt.datetime) -> list[dic
                     )
         except Exception:
             continue
+    for item in out:
+        for field in ("start", "end"):
+            if item.get(field):
+                item[field] = item[field].astimezone(TZ)
     out.sort(key=lambda x: x["start"])
     return out
 
@@ -223,6 +235,22 @@ def _feed_paths(i: int) -> tuple[str, str]:
 GZIP_OK = True
 
 
+def atomic_text(path, body):
+    folder = os.path.dirname(path)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        dir=folder, mode="w", encoding="utf-8", delete=False
+    ) as f:
+        try:
+            f.write(body)
+            f.flush()
+            os.fsync(f.fileno())
+            os.replace(f.name, path)
+        finally:
+            if os.path.exists(f.name):
+                os.unlink(f.name)
+
+
 def fetch_ics(
     url: str, stamp: str, cache: str, label: str = "ical", timeout: int = 30
 ) -> str | None:
@@ -254,12 +282,14 @@ def fetch_ics(
         "%s: fetched %d bytes%s" % (label, len(raw), " (gzip)" if enc == "gzip" else "")
     )
 
-    os.makedirs(os.path.dirname(stamp), mode=0o700, exist_ok=True)
-    with open(stamp, "w") as f:
-        f.write(str(int(dt.datetime.now().timestamp())))
-    with open(cache, "w", encoding="utf-8") as f:
-        f.write(body)
-        os.chmod(f.name, 0o600)
+    # Preserve the last usable feed if an upstream error page is returned as HTTP 200.
+    stripped = body.strip().lstrip("\ufeff")
+    if not stripped.startswith("BEGIN:VCALENDAR") or not stripped.endswith(
+        "END:VCALENDAR"
+    ):
+        raise ValueError("Incomplete calendar")
+    atomic_text(cache, body)
+    atomic_text(stamp, store.digest(url))
     return body
 
 
@@ -295,7 +325,8 @@ def write_cache(events: list[dict]) -> None:
         }
         for e in inst
         if not (
-            (e.get("uid"), e["start"]) in seen or seen.add((e.get("uid"), e["start"]))
+            (e.get("uid") or e.get("summary"), e["start"]) in seen
+            or seen.add((e.get("uid") or e.get("summary"), e["start"]))
         )
     ]
     tmp = CACHE + ".tmp"
@@ -360,15 +391,25 @@ def main() -> int:
         stamp, cache = _feed_paths(i)
         label = "ical[%d]" % (i + 1)
         body = None
-        if fetch_due(stamp):
+        try:
+            with open(stamp) as f:
+                matching = f.read().strip() == store.digest(url)
+        except OSError:
+            matching = False
+        if not matching or not os.path.isfile(cache) or fetch_due(stamp):
             try:
                 body = fetch_ics(url, stamp, cache, label)
             except Exception as e:
-                print("%s: fetch failed: %s" % (label, e), file=sys.stderr)
+                print(
+                    "%s: fetch failed: %s" % (label, type(e).__name__), file=sys.stderr
+                )
 
         if body is None:
+            if not matching:
+                continue
             try:
-                body = open(cache, encoding="utf-8").read()
+                with open(cache, encoding="utf-8") as f:
+                    body = f.read()
             except OSError as e:
                 # one calendar being unreachable must not take the others down
                 print("%s: no cached feed: %s" % (label, e), file=sys.stderr)

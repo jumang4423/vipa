@@ -988,3 +988,188 @@ def test_first_sync_just_before_target(client):
     ).get("isError")
     d = sync_get(client)
     assert d["next_sync_at"] - d["server_ms"] == 60000
+
+
+def test_notify_replay_and_competition():
+    with s.db(True) as c:
+
+        def send(key, body):
+            return a.notify(
+                c,
+                a.Notify(
+                    request_id=key, reason="commitment", text=body, evidence="test"
+                ),
+            )
+
+        assert send("one", "Call back by noon") == "queued"
+        assert send("one", "Call back at 12").startswith("duplicate")
+        assert send("two", "CALL  BACK by noon").startswith("duplicate")
+        assert send("three", "ＦＯＬＬＯＷＥＲＳ 300") == "silent"
+        assert len(s.inbox(c, 0)["messages"]) == 1
+
+
+def test_renewal_late_unsubscribe(monkeypatch):
+    monkeypatch.setattr(events, "send", lambda *args: s.dump(args[-1]).encode())
+
+    def sub(secret):
+        return events.subscribe(
+            dict(
+                name=events.NAME,
+                delivery=dict(
+                    mode="webhook",
+                    url="https://callback.openai.com/events",
+                    secret=secret,
+                ),
+            )
+        )
+
+    first = sub("first")
+    new = sub("second")
+    assert new["id"] != first["id"]
+    events.rpc("events/unsubscribe", first)
+    with s.db() as c:
+        row = c.execute("select * from subscriptions").fetchone()
+        assert row["id"] == new["id"]
+        assert (
+            dt.datetime.fromisoformat(new["refreshBefore"]).timestamp() < row["expires"]
+        )
+
+
+def test_recover_after_db_restore(client):
+    with s.db(True) as c:
+        s.post(c, "a", "assistant", "before restore")
+    page = client.get("/api/wait?since=120&timeout=2&plan=", headers=headers).json()
+    assert page["rewind"] and not page["messages"] and page["last"] == 1
+    with s.db(True) as c:
+        s.post(c, "b", "assistant", "new")
+    assert sync_get(client, since=page["last"])["messages"][0]["text"] == "new"
+
+
+def test_delivery_retry_then_recovery(monkeypatch):
+    calls = []
+
+    def send(m):
+        calls.append(m["key"])
+        if len(calls) < 5:
+            raise TimeoutError()
+
+    monkeypatch.setattr(events, "deliver", send)
+    with s.db(True) as c:
+        s.post(c, "abc", "user", "request", "dot")
+    for i in range(5):
+        agent.work()
+        with s.db(True) as c:
+            row = c.execute("select * from messages").fetchone()
+            assert row["wake"] > time.time()
+            if i < 4:
+                assert row["stage"] == "dot"
+                c.execute("update messages set wake=0")
+    assert row["stage"] == "waiting"
+    assert calls == ["abc"] * 5
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_no_replay_after_write(monkeypatch, before):
+    with s.db(True) as c:
+        s.post(c, "turn", "user", "food", "dot")
+    if before:
+        apply("turn", add=[meal])
+
+    def send(m):
+        assert not before
+        apply("turn", add=[meal])
+        raise TimeoutError()
+
+    monkeypatch.setattr(events, "deliver", send)
+    agent.work()
+    with s.db() as c:
+        assert (
+            c.execute("select stage from messages where key='turn'").fetchone()[0]
+            == "waiting"
+        )
+    assert len(read()["entries"]) == 1
+
+
+def test_timezone_and_dst():
+    raw = """BEGIN:VEVENT
+UID:weekly
+DTSTART;TZID=America/New_York:20260301T090000
+DTEND;TZID=America/New_York:20260301T100000
+RRULE:FREQ=WEEKLY;COUNT=2
+END:VEVENT"""
+    start = dt.datetime(2026, 3, 1, tzinfo=s.TZ)
+    meetings = ical.expand(ical.parse_events(raw), start, start + dt.timedelta(days=10))
+    assert [m["start"].hour for m in meetings] == [23, 22]
+    assert all(m["start"].tzinfo == s.TZ for m in meetings)
+
+
+def test_cancelled_exception_without_start():
+    raw = """BEGIN:VEVENT
+UID:weekly
+DTSTART:20261210T150000
+RRULE:FREQ=DAILY;COUNT=2
+END:VEVENT
+BEGIN:VEVENT
+UID:weekly
+RECURRENCE-ID:20261211T150000
+STATUS:CANCELLED
+END:VEVENT"""
+    events = ical.parse_events(raw)
+    assert len(ical.expand(events, s.now(), s.now() + dt.timedelta(days=2))) == 1
+    events[1]["feed"] = 1
+    assert len(ical.expand(events, s.now(), s.now() + dt.timedelta(days=2))) == 2
+
+
+def test_bad_feed_keeps_last_good_snapshot(tmp_path, monkeypatch):
+    import io
+
+    class Response(io.BytesIO):
+        headers = {}
+
+    stamp, cache = tmp_path / "stamp", tmp_path / "feed"
+    url = "https://calendar.example/test"
+    valid = b"BEGIN:VCALENDAR\nEND:VCALENDAR"
+    responses = iter([valid, b"Maintenance"])
+    monkeypatch.setattr(
+        ical.urllib.request, "urlopen", lambda *args, **kw: Response(next(responses))
+    )
+    ical.fetch_ics(url, stamp, cache, "test")
+    assert stamp.read_text() == s.digest(url)
+    with pytest.raises(ValueError):
+        ical.fetch_ics(url, stamp, cache, "test")
+    assert cache.read_bytes() == valid
+    assert cache.stat().st_mode & 0o777 == 0o600
+
+
+def test_bad_routine_preserves_calendar(client):
+    (s.DATA / "schedule.json").write_text("{")
+    ical.write_cache(
+        [
+            dict(
+                uid="work",
+                start=s.now() + dt.timedelta(hours=2),
+                summary="Work",
+                all_day=False,
+            )
+        ]
+    )
+    plan = sync_get(client)["plan"]
+    assert plan["days"][s.day()]["routine_status"] == "unavailable"
+    assert len(plan["alerts"]) == 1
+    (s.DATA / "now.json").write_text("{")
+    assert s.schedule(s.day())["calendar_status"] == "unavailable"
+
+
+def test_mcp_validation_omits_private_input():
+    result = events.rpc(
+        "tools/call", dict(name="vipa_notify", arguments=dict(text="private message"))
+    )
+    assert result["isError"] and "private message" not in str(result)
+
+
+@pytest.mark.parametrize(
+    "data", [None, [], {"redirect_uris": [None]}, {"redirect_uris": ["https://["]}]
+)
+def test_invalid_pairing_returns_bad_request(client, data):
+    assert client.post("/register", json=data).status_code == 400
+    assert client.post("/finish", data={}).status_code == 400

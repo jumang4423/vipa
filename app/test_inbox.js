@@ -50,3 +50,19 @@ callbacks.shift()();
 assert.equal(requests.length, 3);
 assert.equal(drawn.length, 1);
 console.log('Resume, stale responses, cursor, indicator and background polling passed.');
+
+// A backup restore rewinds the server cursor. Load a fresh thread instead of
+// replaying the entire archive as new bubbles.
+ctx.document.hidden = false;
+ctx.thread = {innerHTML: 'old'};
+ctx.pollForce();
+ctx.receive(requests[3].id, JSON.stringify({last:2,rewind:true,messages:[],outgoing:false}));
+callbacks.shift()();
+assert.equal(ctx.thread.innerHTML, '');
+assert.equal(requests[4].path, '/api/thread');
+ctx.receive(requests[4].id, JSON.stringify({messages:[],outgoing:true}));
+assert.equal(typing,true);
+callbacks.shift()();
+ctx.receive(requests[5].id, JSON.stringify({messages:[],outgoing:false}));
+assert.equal(typing,false);
+console.log('Backup restore and outgoing indicator passed.');

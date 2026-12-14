@@ -82,6 +82,10 @@ final class Box {
             // Presence, not value: 0 is a real cursor (the box was just emptied).
             int last = sp.contains("lastSeq") ? sp.getInt("lastSeq", 0) : -1;
             int seq = o.optInt("last", 0);
+            if (o.optBoolean("rewind")) {
+                sp.edit().putInt("lastSeq", seq).apply();
+                return;
+            }
             if (seq <= last)
                 return;
             JSONArray arr = o.optJSONArray("messages");

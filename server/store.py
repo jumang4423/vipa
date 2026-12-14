@@ -90,6 +90,8 @@ def init():
         create table if not exists messages(seq integer primary key autoincrement,key text unique,epoch integer,role text,text text,ts integer,stage text default 'done',tries integer default 0,wake real default 0);
         create table if not exists policy_reads(token text primary key, revision text, started real, expires real);
         create table if not exists operations(key text primary key,hash text,result text);
+        create table if not exists notices(token text primary key, created real not null);
+        create index if not exists messages_pending on messages(epoch,stage,seq);
         create table if not exists alarms(key text primary key,at real,text text,sent int default 0);
         create table if not exists subscriptions(id text primary key,url text,secret text,expires real);
         create table if not exists oauth(key text primary key,data text,expires real);
@@ -134,6 +136,11 @@ def wire_message(row):
 
 
 def inbox(c, since):
+    # A restored backup may have fewer messages than the handset has seen.
+    if since:
+        tip = c.execute("select coalesce(max(seq),0) from messages").fetchone()[0]
+        if since > tip:
+            return dict(messages=[], pending=pending(c), last=tip, rewind=True)
     rows = [
         wire_message(x)
         for x in c.execute(
@@ -167,9 +174,25 @@ def calendar_events():
 
 
 def schedule(date, events=None):
-    obj = json.loads((DATA / "schedule.json").read_text())
+    try:
+        obj = json.loads((DATA / "schedule.json").read_text())
+        if (
+            not isinstance(obj, dict)
+            or not isinstance(obj.get("items"), list)
+            or not all(
+                isinstance(item, dict) and isinstance(item.get("at"), str)
+                for item in obj["items"]
+            )
+        ):
+            raise ValueError("invalid routine")
+    except (OSError, ValueError):
+        obj = {"items": [], "routine_status": "unavailable"}
     if events is None:
-        events = calendar_events()
+        try:
+            events = calendar_events()
+        except (OSError, ValueError, KeyError, TypeError):
+            events = []
+            obj["calendar_status"] = "unavailable"
     if events:
         import ical
 
@@ -185,7 +208,12 @@ def schedule(date, events=None):
                         cal=True,
                         src=e.get("name", "me"),
                         accent="orange"
-                        if len(names) > 1 and e.get("name") == names[1]
+                        if e.get("feed") == 1
+                        or (
+                            "feed" not in e
+                            and len(names) > 1
+                            and e.get("name") == names[1]
+                        )
                         else "blue",
                     )
                 )

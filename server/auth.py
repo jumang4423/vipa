@@ -87,12 +87,20 @@ def issuer():
 
 @router.post("/register", status_code=201)
 async def register(req: Request):
-    data = await req.json()
-    uris = data.get("redirect_uris", [])
-    if not uris or len(uris) > 10:
+    try:
+        data = await req.json()
+    except ValueError:
+        deny()
+    uris = data.get("redirect_uris") if isinstance(data, dict) else None
+    if not isinstance(uris, list) or not 1 <= len(uris) <= 10:
         deny()
     for uri in uris:
-        u = urlsplit(uri)
+        if not isinstance(uri, str):
+            deny()
+        try:
+            u = urlsplit(uri)
+        except ValueError:
+            deny()
         if (
             u.scheme != "https"
             or u.netloc not in ("chatgpt.com", "chat.openai.com", "platform.openai.com")
@@ -167,7 +175,10 @@ def approve(label):
 
 @router.post("/finish")
 async def finish(req: Request):
-    key = s.digest((await req.form())["ref"])
+    ref = (await req.form()).get("ref")
+    if not isinstance(ref, str) or not ref:
+        deny()
+    key = s.digest(ref)
     with s.db(True) as c:
         get(c, "approved:" + key, True)
         cid, uri, ch, state = get(c, "pending:" + key, True)

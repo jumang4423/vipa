@@ -9,6 +9,7 @@ import ssl
 import time
 from urllib.parse import urlsplit
 
+from pydantic import ValidationError
 import actions as a
 import auth
 import store as s
@@ -84,7 +85,9 @@ def subscribe(p):
     d = p["delivery"]
     if p["name"] != NAME or p.get("arguments") or d["mode"] != "webhook":
         raise ValueError("filter")
-    sid = "sub_" + s.digest(d["url"] + NAME)[:32]
+    # Retrying the same registration is safe. A renewed secret must have a new
+    # identity so a late unsubscribe for the previous one cannot remove it.
+    sid = "sub_" + s.digest(s.dump([d["url"], NAME, d["secret"]]))[:32]
     challenge = secrets.token_urlsafe(32)
     body = send(
         d["url"],
@@ -102,7 +105,12 @@ def subscribe(p):
             "insert into subscriptions values(?,?,?,?)",
             (sid, d["url"], d["secret"], expires.timestamp()),
         )
-    return dict(id=sid, refreshBefore=expires.isoformat(), cursor=None, truncated=False)
+    return dict(
+        id=sid,
+        refreshBefore=(expires - s.dt.timedelta(hours=12)).isoformat(),
+        cursor=None,
+        truncated=False,
+    )
 
 
 def deliver(m):
@@ -197,6 +205,18 @@ def rpc(method, p):
                 with s.db(True) as c:
                     val = a.query(c, name, obj)
             return dict(content=[dict(type="text", text=s.dump(val))])
+        except ValidationError as err:
+            first = err.errors(include_input=False, include_context=False)[0]
+            field = ".".join(map(str, first["loc"]))[:80]
+            return dict(
+                isError=True,
+                content=[
+                    dict(
+                        type="text",
+                        text=f"Invalid {field or 'arguments'}: {first['type']}",
+                    )
+                ],
+            )
         except (ValueError, KeyError) as err:
             return dict(isError=True, content=[dict(type="text", text=str(err)[:350])])
     raise LookupError()
@@ -214,7 +234,28 @@ async def handle(req: Request):
         )
     from starlette.concurrency import run_in_threadpool
 
-    data = await req.json()
+    try:
+        data = await req.json()
+    except ValueError:
+        return JSONResponse(
+            dict(
+                jsonrpc="2.0", id=None, error=dict(code=-32700, message="Parse error")
+            ),
+            400,
+        )
+    if (
+        not isinstance(data, dict)
+        or not isinstance(data.get("method"), str)
+        or not isinstance(data.get("params", {}), dict)
+    ):
+        return JSONResponse(
+            dict(
+                jsonrpc="2.0",
+                id=None,
+                error=dict(code=-32600, message="Invalid request"),
+            ),
+            400,
+        )
     if "id" not in data:
         return Response(status_code=202)
     obj = dict(jsonrpc="2.0", id=data["id"])

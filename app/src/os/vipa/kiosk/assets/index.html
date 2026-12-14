@@ -228,6 +228,7 @@ function poll(immediate) {
       if (d.last !== undefined && d.last < since) {
         thread.innerHTML = '';
         since = 0;
+        oldest = 0; more = false; loadingOlder = false;
         if (window.vipa && window.vipa.seen) { try { window.vipa.seen(0); } catch (e) {} }
         hideTyping();
 
@@ -247,7 +248,8 @@ function poll(immediate) {
       }
       var lastRole = fresh ? ms[ms.length - 1].role : null;
       if(d.pending) showTyping('',d.pending);
-      else if(offline || lastRole==='assistant') hideTyping();
+      else if(d.outgoing && lastRole!=='assistant') showTyping('Sending');
+      else if(offline || lastRole==='assistant' || d.outgoing===false) hideTyping();
       if (lastRole==='assistant') {
         panels.day.until=0;
         if (healthOn) refreshPanels();

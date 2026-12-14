@@ -53,6 +53,20 @@ public class MainActivity extends Activity {
     private final String[] skLabels = {"Voice", "Switch", "Text", "Clear"};
     private boolean pageReady = false;
     private boolean resumeSync;
+    private static java.lang.ref.WeakReference<MainActivity> active =
+        new java.lang.ref.WeakReference<>(null);
+
+    // Outbox callbacks run on the main thread. Never retain a destroyed WebView.
+    static void sendStatus(boolean failed) {
+        MainActivity a = active.get();
+        if (a == null || !visible || a.isDestroyed() || a.web == null) return;
+        if (failed) {
+            if (Outbox.files(a).length == 0)
+                a.web.evaluateJavascript("hideTyping()", null);
+        } else {
+            a.web.evaluateJavascript("showTyping('Reconnecting')", null);
+        }
+    }
     private android.content.BroadcastReceiver networkReceiver, powerReceiver;
     private int retry = 0;
     private final Handler handler = new Handler();
@@ -184,6 +198,10 @@ public class MainActivity extends Activity {
                 public void onReceive(android.content.Context c, android.content.Intent i) {
                     Log.i(TAG, "network changed");
                     Outbox.kick(MainActivity.this);
+                    if (!visible && !isInitialStickyBroadcast()
+                        && !i.getBooleanExtra(android.net.ConnectivityManager.EXTRA_NO_CONNECTIVITY, false)
+                        && c.getSharedPreferences("vipa", 0).getInt("failures", 0) > 0)
+                        SyncService.start(c);
                     if (visible && web != null)
                         handler.post(new Runnable() {
                             public void run() {
@@ -243,6 +261,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         visible = true;
+        active = new java.lang.ref.WeakReference<>(this);
         Outbox.kick(this);
         try {
             if (web != null) {
@@ -289,6 +308,7 @@ public class MainActivity extends Activity {
         // drop its recording state.
         abortVoice("pause");
         visible = false;
+        if (active.get() == this) active.clear();
         Box.abort();
         SyncService.start(this);
         // The WebView keeps its timers running while the screen is off, so the page would keep
@@ -342,6 +362,9 @@ public class MainActivity extends Activity {
                     if(result==null) result=Box.get(url,15000,wait?275000:20000);
                     if(sync && visible && result!=null){
                         if (path.contains("timeout=0&")) Log.i(TAG, "inbox resumed");
+                        if (result.optBoolean("rewind")) Box.consume(MainActivity.this, result);
+                        result.put("outgoing", savingVoice || Outbox.files(MainActivity.this).length > 0);
+                        getSharedPreferences("vipa",0).edit().remove("failures").apply();
                         PhonePlan.apply(MainActivity.this,result);
                         result.remove("plan");
                         result.remove("reminders");
@@ -575,6 +598,7 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------ voice
 
     private void toggleVoice() {
+        if (savingVoice) return;
         if (rec.recording)
             stopVoice();
         else
@@ -646,6 +670,7 @@ public class MainActivity extends Activity {
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (!rec.recording)
             return;
+        savingVoice = true;
         rec.recording = false; // claim it now; the recorder is stopped off the UI thread
         Log.i(TAG, "rec abort " + why);
         try {
@@ -665,6 +690,8 @@ public class MainActivity extends Activity {
                     if (f.exists())
                         f.delete();
                 } catch (Throwable ignored) {
+                } finally {
+                    savingVoice = false;
                 }
             }
         }).start();
@@ -685,7 +712,7 @@ public class MainActivity extends Activity {
     }
 
     private void clearSession() {
-        if (Outbox.files(this).length > 0) {
+        if (savingVoice || rec.recording || Outbox.files(this).length > 0) {
             android.widget.Toast.makeText(this, "Send pending. Try again later.", 1).show();
             return;
         }
@@ -747,6 +774,13 @@ public class MainActivity extends Activity {
         textInput.setTextColor(0xFFFFFFFF);
         textInput.setHintTextColor(0xFF6F6F6F);
         textInput.setHint("Message");
+        textInput.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence c, int a, int b, int d) {}
+            public void onTextChanged(CharSequence c, int a, int b, int d) {
+                armIdleClose();
+            }
+            public void afterTextChanged(android.text.Editable e) {}
+        });
         textInput.setTextSize(18);
         textInput.setBackgroundColor(0xFF101010);
         textInput.setPadding(dip(10), dip(10), dip(10), dip(10));
@@ -787,13 +821,6 @@ public class MainActivity extends Activity {
         textOverlay.setVisibility(View.VISIBLE);
         textInput.requestFocus();
         armIdleClose();
-        textInput.addTextChangedListener(new android.text.TextWatcher() {
-            public void beforeTextChanged(CharSequence c, int a, int b, int d) {}
-            public void onTextChanged(CharSequence c, int a, int b, int d) {
-                armIdleClose();
-            }
-            public void afterTextChanged(android.text.Editable e) {}
-        });
         try {
             InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
             imm.showSoftInput(textInput, InputMethodManager.SHOW_IMPLICIT);

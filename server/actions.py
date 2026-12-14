@@ -2,6 +2,7 @@ import datetime as dt
 import json
 import re
 import time
+import unicodedata
 from typing import Annotated, Literal
 
 import store as s
@@ -176,9 +177,14 @@ def missing(c):
 
 
 def notify(c, p):
+    # Idempotence is independent of the wording, the chat epoch and midnight.
+    token = s.digest(p.request_id)
+    if c.execute("select 1 from notices where token=?", (token,)).fetchone():
+        return "duplicate: no new message queued"
+    normalized = " ".join(unicodedata.normalize("NFKC", p.text).casefold().split())
     if re.search(
-        "フォロワー|ランキング|ストリーク|いいね数|おすすめ|通知はありません|記録済みです|followers|leaderboard",
-        p.text,
+        "フォロワー|ランキング|ストリーク|いいね数|おすすめ|通知はありません|記録済みです|followers|leaderboard|follower count|like count|no notifications|already recorded",
+        normalized,
         re.I,
     ):
         return "silent"
@@ -201,10 +207,11 @@ def notify(c, p):
         if p.text == "VIPA · Delivery test":
             key = "delivery-test:" + s.digest(p.request_id)
         else:
-            key = "notice:" + s.day() + ":" + s.digest(p.text)
+            key = "notice:" + s.day() + ":" + s.digest(normalized)
     if c.execute("select 1 from messages where key=?", (key,)).fetchone():
         return "duplicate: no new message queued"
     s.post(c, key, "assistant", p.text)
+    c.execute("insert into notices values(?,?)", (token, time.time()))
     return "queued"
 
 

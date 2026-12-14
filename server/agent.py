@@ -106,6 +106,17 @@ def finish(m, res):
         c.execute("update messages set stage='done' where key=?", (m["key"],))
 
 
+def recorded_turn(c, m):
+    if m["stage"] != "dot":
+        return False
+    return bool(
+        c.execute(
+            "update messages set stage='waiting',wake=? where key=? and stage='dot' and exists(select 1 from operations where key=?)",
+            (time.time() + 300, m["key"], m["key"]),
+        ).rowcount
+    )
+
+
 def work():
     with s.db(True) as c:
         m = c.execute(
@@ -114,10 +125,10 @@ def work():
         ).fetchone()
         if not m or m["wake"] > time.time():
             return
+        if recorded_turn(c, m):
+            return
         if m["stage"] == "waiting":
-            s.post(
-                c, "timeout:" + m["key"], "assistant", "No reply received from Dot."
-            )
+            s.post(c, "timeout:" + m["key"], "assistant", "No reply received from Dot.")
             c.execute("update messages set stage='closed' where key=?", (m["key"],))
             return
     try:
@@ -135,12 +146,17 @@ def work():
         with s.db(True) as c:
             if m["epoch"] != s.epoch(c):
                 return
-            if m["tries"] < 2 and (
+            # A reply or record may already have arrived while the HTTP acknowledgement
+            # was in flight. Never repeat a turn with a known side effect.
+            if recorded_turn(c, m):
+                return
+            delays = (5, 15, 30, 60) if m["stage"] == "dot" else (5, 10)
+            if m["tries"] < len(delays) and (
                 m["stage"] == "dot" or not isinstance(e, ValueError)
             ):
                 c.execute(
-                    "update messages set tries=tries+1,wake=? where key=?",
-                    (time.time() + 5 * (1 + m["tries"]), m["key"]),
+                    "update messages set tries=tries+1,wake=? where key=? and stage=?",
+                    (time.time() + delays[m["tries"]], m["key"], m["stage"]),
                 )
             elif c.execute(
                 "update messages set stage='closed' where key=? and stage in ('dot','codex')",

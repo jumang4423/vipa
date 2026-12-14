@@ -97,6 +97,14 @@ For a USB check, inspect `adb shell dumpsys alarm` for VIPA's PollReceiver and, 
 | APK signature mismatch | Use the original signing key or matching release. Uninstalling may destroy unsent messages. |
 | A source is unavailable | Check the specific account or feed privately. Do not treat an unavailable source as empty. |
 
+## Recovery and continuity
+
+- The Mac must stay awake, signed in and connected. After a restart, sign back in to load the launch agents. If the local and tunnel checks disagree, run `./vipa doctor` and `./vipa check` before changing credentials.
+- If the inbox subscription approaches expiry without renewal, `./vipa check` warns during the last 12 hours. Check that the existing inbox is monitoring and re-enable it if necessary. Avoid duplicate inbox tasks.
+- An interrupted delivery to Dot retries under the same request ID. A confirmed write prevents another delivery of that turn. If the result is unclear, verify the record before asking again.
+- Send pending items to the original account before changing the pairing. VIPA refuses to transfer queued messages or recordings to a different pairing.
+- Keep the original calendar URL private. A failed refresh keeps the last good feed for the same URL. Use IANA time zones for timed events. Floating times use Japan time.
+
 ## Maintenance
 
 ```sh

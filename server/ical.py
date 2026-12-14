@@ -23,6 +23,7 @@ import sys
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+import sync
 import store
 
 HOME = str(store.DATA)
@@ -263,11 +264,11 @@ def fetch_ics(
 
 
 def fetch_due(stamp: str = FETCH_STAMP) -> bool:
-    """Only hit the network every VIPA_ICS_MIN_INTERVAL seconds (default 10 min)."""
+    """Only hit the network every VIPA_ICS_MIN_INTERVAL seconds (default 5 min)."""
     try:
-        every = int(_env("VIPA_ICS_MIN_INTERVAL") or 600)
+        every = int(_env("VIPA_ICS_MIN_INTERVAL") or 300)
     except ValueError:
-        every = 600
+        every = 300
     if every <= 0:
         return True
     try:
@@ -323,13 +324,10 @@ def maybe_notify(events: list[dict]) -> None:
         mins = (e["start"] - now).total_seconds() / 60.0
         if not (WINDOW_BEFORE[0] <= mins <= WINDOW_BEFORE[1]):
             continue
-        key = "%s@%s" % (e.get("uid") or e.get("summary"), e["start"].isoformat())
+        key = sync.event_key(e).removeprefix("event:")
         if key in ledger:
             continue
-        hhmm = e["start"].strftime("%H:%M")
-        text = "%s %s (in 30 minutes)" % (hhmm, e.get("summary") or "Event")
-        if e.get("location"):
-            text += " " + e["location"][:24]
+        text = sync.event_text(e, e["start"])
         push(text, key)
         ledger[key] = now.isoformat()
         changed = True

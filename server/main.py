@@ -15,6 +15,7 @@ import events
 import httpx
 import ical
 import store as s
+import sync
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
@@ -156,22 +157,25 @@ def body(date: s.dt.date | None = None):
 
 
 @app.get("/api/thread")
-def thread(before: int = 9223372036854775807):
+def thread(before: int = 9223372036854775807, plan: str | None = None):
     with s.db() as c:
         rows = c.execute(
-            "select seq,role,text from messages where epoch=? and seq<? order by seq desc limit 17",
+            "select seq,role,text,key from messages where epoch=? and seq<? order by seq desc limit 17",
             (s.epoch(c), min(before, 9223372036854775807)),
         ).fetchall()
         return dict(
-            messages=[dict(r) for r in reversed(rows[:16])],
+            messages=[s.wire_message(r) for r in reversed(rows[:16])],
             more=len(rows) > 16,
+            **(sync.bundle(c, plan) if plan is not None else {}),
             pending=s.pending(c),
         )
 
 
 @app.get("/api/out")
 @app.get("/api/wait")
-async def wait(request: Request, since: int = 0, timeout: int = 0):
+async def wait(
+    request: Request, since: int = 0, timeout: int = 0, plan: str | None = None
+):
     until = time.monotonic() + min(timeout, 245)
     event = asyncio.Event()
     listener = (asyncio.get_running_loop(), event)
@@ -182,8 +186,12 @@ async def wait(request: Request, since: int = 0, timeout: int = 0):
             event.clear()
             with s.db() as c:
                 res = s.inbox(c, max(since, 0))
-            remaining = until - time.monotonic()
-            if res["messages"] or remaining <= 0 or await request.is_disconnected():
+                remaining = until - time.monotonic()
+                if res["messages"] or remaining <= 0:
+                    if plan is not None:
+                        res.update(sync.bundle(c, plan, res["messages"]))
+                    return res
+            if await request.is_disconnected():
                 return res
             try:
                 await asyncio.wait_for(event.wait(), min(remaining, 5))

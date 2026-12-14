@@ -44,6 +44,22 @@ cd vipa
 4. Send **VIPA ping** from Text on the phone. Expect **VIPA pong**. The separate `./vipa ping` command tests the server and Dot without using the handset keyboard.
 5. Optionally run `./vipa options` privately on the Mac to enable voice or calendars. Use [INSTALL.md](INSTALL.md) for daily routines and reminders.
 
+### Notifications and battery life
+
+Opening VIPA syncs immediately. When you leave the app it checks for missed
+messages and waits for any outstanding reply. Once idle, the phone wakes for
+one batch about every 30 minutes, day or night. It can check earlier for a
+scheduled Dot run. A late task, weak signal or sleeping Mac can delay delivery.
+
+Today’s and tomorrow’s plans and synced reminders are saved on the phone.
+Calendar alerts fire locally 30 minutes before the start, even offline.
+Changes and cancellations take effect after a successful sync.
+
+To change a check, edit Scheduled or ask your Dot. Follow
+[the timing sync instructions](server/DOT.md#keep-the-phones-wake-times-in-sync).
+No phone rebuild is needed. Direct edits may take until a subsequent check to
+reach the Mac.
+
 ### What leaves the phone
 
 The app connects over HTTPS through ngrok to a single-owner Mac service. The Mac stores records in SQLite under `~/.vipa`. Dot receives the current message and up to six recent messages. Voice sends recordings to Groq for transcription. The plugin can read body records, routines and configured calendar and task data. Review [privacy and access](INSTALL.md#privacy-and-access) before connecting.

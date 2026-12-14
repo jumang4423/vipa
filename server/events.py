@@ -155,7 +155,7 @@ def rpc(method, p):
             if v in ("2025-03-26", "2025-06-18", "2025-11-25")
             else "2025-11-25",
             capabilities=dict(tools={}, events={}),
-            serverInfo=dict(name="VIPA", version="2.0"),
+            serverInfo=dict(name="VIPA", version="2.1"),
         )
     if method == "ping":
         return {}
@@ -179,7 +179,7 @@ def rpc(method, p):
                     inputSchema=schema(model),
                     annotations=dict(
                         readOnlyHint=model in (a.Date, a.Range, a.Criteria),
-                        destructiveHint=model is a.Change,
+                        destructiveHint=model in (a.Change, a.sync.Snapshot),
                         openWorldHint=False,
                     ),
                 )

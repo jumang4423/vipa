@@ -90,19 +90,19 @@ final class Box {
             sp.edit().putInt("lastSeq", seq).apply();
             Log.i(TAG, "poll seq=" + seq + " last=" + last);
 
-            String text = null;
-            for (int k = arr.length() - 1; k >= 0; k--) {
+            StringBuilder text = new StringBuilder();
+            for (int k=0; k<arr.length(); k++) {
                 JSONObject m = arr.getJSONObject(k);
-                if ("assistant".equals(m.optString("role"))) {
-                    text = m.optString("text");
-                    break;
+                if (m.optInt("seq")>last && !m.optBoolean("quiet") && "assistant".equals(m.optString("role"))) {
+                    if (text.length()>0) text.append("\n");
+                    text.append(m.optString("text"));
                 }
             }
-            if (text == null)
+            if (text.length()==0)
                 return;
             if (MainActivity.visible && isScreenOn(ctx))
                 return;
-            notify(ctx, text);
+            notify(ctx, text.toString());
         } catch (Throwable t) {
             Log.i(TAG, "consume FAIL " + t);
         }
@@ -128,7 +128,7 @@ final class Box {
         return null;
     }
 
-    private static void notify(Context ctx, String text) {
+    static void notify(Context ctx, String text) {
         try {
             NotificationManager nm =
                 (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);

@@ -47,7 +47,10 @@ final class Outbox {
                 Arrays.sort(pending);
                 for (File file : pending) {
                     int code = send(file);
-                    if (code == 202) delay = 3000;
+                    if (code == 202) {
+                        delay = 3000;
+                        if (!MainActivity.visible) SyncService.start(app);
+                    }
                     if (code != 202) {
                         if (code == 400 || code == 422 || code == 413 || code == 409) {
                             if (!file.renameTo(new File(file + ".failed")))

@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 import store as s
 import tasks
 import policy
+import sync
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
@@ -181,15 +182,20 @@ def notify(c, p):
         re.I,
     ):
         return "silent"
-    t = s.now()
-    hour = {"morning": 7, "meal_check": 14, "evening": 19}.get(p.reason)
-    if hour is not None:
-        if t.hour != hour or (hour == 14 and not missing(c)):
+    if p.reason in sync.DAILY:
+        if p.reason == "meal_check" and not missing(c):
             return "silent"
-        key = "daily:" + s.day() + ":" + str(hour)
+        key = "daily:" + s.day() + ":" + p.reason
+        # Retain today's deduplication across the upgrade from hour-based keys.
+        legacy = (
+            "daily:"
+            + s.day()
+            + ":"
+            + dict(morning="7", meal_check="14", evening="19")[p.reason]
+        )
+        if c.execute("select 1 from messages where key=?", (legacy,)).fetchone():
+            return "duplicate: no new message queued"
     else:
-        if t.hour < 6 or t.hour >= 22:
-            return "silent"
         # Dot uses a fixed body for user-requested delivery tests. A new
         # request is deliberate, but a retry of the same request is not.
         if p.text == "VIPA · Delivery test":
@@ -215,6 +221,8 @@ def reply(c, r):
 
 
 def query(c, name, obj):
+    if name == "vipa_sync_schedule":
+        return sync.save(obj)
     if name == "vipa_criteria":
         return policy.fetch(c, obj.request_id)
     if name in ("vipa_reply", "vipa_record", "vipa_notify"):
@@ -248,6 +256,10 @@ def query(c, name, obj):
 
 
 TOOLS = {
+    "vipa_sync_schedule": (
+        sync.Snapshot,
+        "Whenever a VIPA scheduled task is created, changed, paused, resumed or deleted, and during scheduled checks, read Scheduled and replace the full active VIPA timing cache. Use stable task IDs and observed_at with offset. Only call with complete=true after verifying all tasks. Never infer deletion from partial or unavailable results. No prompts, titles or calendar data. Does not change cloud tasks or send messages.",
+    ),
     "vipa_criteria": (
         Criteria,
         "First call on every VIPA turn. Use exactly the same request_id as the phone event or scheduled notification. Read and apply both documents only on VIPA.",

@@ -193,8 +193,9 @@ function older(){
 }
 
 /* ---------- poll ---------- */
-function poll() {
-  if (document.hidden) return;
+function poll(immediate) {
+  // Activity resume can precede WebView visibility on Android 5.1.
+  if (document.hidden && immediate!==true) return;
   if (busy) return;
   busy = true;
   var mine = ++gen;
@@ -202,7 +203,7 @@ function poll() {
   xhr = x;
   // the counter makes every request a fresh URL, so no cache can answer it
   var initial = since===0 && !oldest;
-  x.open('GET', initial ? '/api/thread' : API + '/api/wait?since=' + since + '&timeout=' + POLL_HOLD + '&n=' + (++tick), true);
+  x.open('GET', initial ? '/api/thread' : API + '/api/wait?since=' + since + '&timeout=' + (immediate===true?0:POLL_HOLD) + '&n=' + (++tick), true);
   x.timeout = (POLL_HOLD + 15) * 1000;
   x.onload = function () {
     if (mine !== gen) return;
@@ -212,6 +213,11 @@ function poll() {
 
     try {
       var d = JSON.parse(x.responseText);
+      if(d.revision && panels.schedule.revision!==d.revision){
+        panels.schedule.revision=d.revision;
+        panels.schedule.until=0;
+        if(schedOn) refreshPanels();
+      }
       var ms = d.messages || [];
       if (initial) {
         oldest=ms.length?ms[0].seq:-1;
@@ -267,13 +273,16 @@ function setHold(seconds) {
 }
 
 /* Called from Java when the screen comes back: drop whatever was in flight and ask again. */
+document.addEventListener('visibilitychange',function(){
+  if (!document.hidden && !busy) poll(true);
+});
 function pollForce() {
   retryMs = 3000;
   refreshPanels();
   gen++;
   busy = false;
   if (xhr) { try { xhr.abort(); } catch (e) {} xhr = null; }
-  poll();
+  poll(true);
 }
 
 /* ---------- schedule screen (Switch key) ---------- */

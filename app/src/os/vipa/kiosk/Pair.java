@@ -5,13 +5,18 @@ public final class Pair extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent i) {
         String base = i.getStringExtra("base"), token = i.getStringExtra("token");
-        if (base == null || token == null || !base.matches("https://[a-z0-9.-]+") || token.length() < 48)
+        if (base == null || token == null || !base.matches("https://[a-z0-9.-]+")
+            || token.length() < 48)
             return;
-        if (c.getSharedPreferences("vipa", 0)
-                .edit()
-                .putString("base", base)
-                .putString("auth", token)
-                .commit()) {
+        SharedPreferences sp = c.getSharedPreferences("vipa", 0);
+        boolean changed =
+            !base.equals(sp.getString("base", "")) || !token.equals(sp.getString("auth", ""));
+        if (sp.edit().putString("base", base).putString("auth", token).commit()) {
+            if (changed) {
+                sp.edit().remove("lastSeq").commit();
+                c.getSharedPreferences("vipa-plan", 0).edit().clear().commit();
+                PhonePlan.apply(c, null);
+            }
             MainActivity.initServer(c);
             setResultCode(1);
         }

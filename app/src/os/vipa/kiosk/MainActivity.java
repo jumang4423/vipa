@@ -52,15 +52,14 @@ public class MainActivity extends Activity {
     private long lastF3 = 0L;
     private final String[] skLabels = {"Voice", "Switch", "Text", "Clear"};
     private boolean pageReady = false;
+    private boolean resumeSync;
+    private android.content.BroadcastReceiver networkReceiver, powerReceiver;
     private int retry = 0;
     private final Handler handler = new Handler();
 
     public static volatile boolean visible = false;
 
     private MediaRecorderHolder rec = new MediaRecorderHolder();
-    private static android.net.wifi.WifiManager.WifiLock wifiLock = null;
-    private static boolean wifiLockHeld = false;
-
     // A voice note is a sentence, not a recording session: half an hour of forgotten microphone
     // is battery, privacy and a 5 MB upload. Ten minutes is the ceiling, and closing the phone
     // (the screen going away) aborts rather than sends — a fragment captured in a pocket is not
@@ -152,21 +151,11 @@ public class MainActivity extends Activity {
         }, 700);
         refreshCharging();
         watchPower();
-        holdWifi();
         watchNetwork();
-        Waiter.ensure(this);
-        startKeepAlive();
-        schedulePoll();
+        MainActivity.scheduleAlarm(this,PhonePlan.HALF_HOUR);
     }
 
-    // Messages normally arrive on the waiter's held request (see Waiter.java). This alarm is
-    // only a safety net, so it can be slow: it exists to restart the waiter if it ever dies,
-    // not to fetch. The page holds its own request while the screen is on.
     static volatile boolean charging = false;
-
-    static long pollIntervalMs() {
-        return 10L * 60L * 1000L;
-    }
 
     /** Refresh, and say whether the answer actually changed (battery broadcasts are frequent). */
     private boolean chargingChanged() {
@@ -185,74 +174,6 @@ public class MainActivity extends Activity {
         } catch (Throwable t) {
             charging = false;
         }
-        Log.i(TAG, "charging=" + charging + " poll=" + pollIntervalMs() + "ms");
-    }
-
-    /**
-     * A WifiLock keeps the radio associated while the screen is off; without it the station
-     *  sleeps, DNS stops resolving and every retry fails until something wakes the phone.
-     *  It is only worth holding while an AP is actually connected: held with no AP it keeps the
-     *  Wi-Fi radio awake and scanning for hours (measured: 5 h of scans in one day), which cost
-     *  more battery than the messages it was protecting.
-     */
-    private void holdWifi() {
-        updateWifiLock(this);
-    }
-
-    /**
-     * A foreground service keeps the waiter (and this process) alive when the phone is folded:
-     *  the handset moves the task to back and kills it, and the 5-minute alarm then restarts the
-     *  whole app — a cold WebView reload and a fresh TLS handshake each time (measured: 24 starts
-     *  in one day). The service has no UI; its notification is the price Android 5.1 charges.
-     */
-    private void startKeepAlive() {
-        try {
-            startService(new Intent(this, KeepAliveService.class));
-        } catch (Throwable t) {
-            Log.i(TAG, "keepalive FAIL " + t);
-        }
-    }
-
-    private static boolean wifiConnected(android.content.Context ctx) {
-        try {
-            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) ctx.getSystemService(
-                android.content.Context.CONNECTIVITY_SERVICE);
-            android.net.NetworkInfo ni = cm.getNetworkInfo(android.net.ConnectivityManager.TYPE_WIFI);
-            return ni != null && ni.isConnected();
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
-    /**
-     * Re-evaluate the lock from the current connectivity. Called by the network broadcast and
-     *  by the waiter before every hold, so a missed broadcast cannot leave it held with no AP.
-     */
-    static synchronized void updateWifiLock(android.content.Context ctx) {
-        if (ctx == null)
-            return;
-        try {
-            if (wifiLock == null) {
-                android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) ctx.getSystemService(
-                    android.content.Context.WIFI_SERVICE);
-                if (wm == null)
-                    return;
-                wifiLock = wm.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL, "vipa:wait");
-                wifiLock.setReferenceCounted(false);
-            }
-            boolean connected = wifiConnected(ctx);
-            if (connected && !wifiLockHeld) {
-                wifiLock.acquire();
-                wifiLockHeld = true;
-                Log.i(TAG, "wifi lock held (connected)");
-            } else if (!connected && wifiLockHeld) {
-                wifiLock.release();
-                wifiLockHeld = false;
-                Log.i(TAG, "wifi lock released (no AP)");
-            }
-        } catch (Throwable t) {
-            Log.i(TAG, "wifi lock update FAIL " + t);
-        }
     }
 
     /** When the network comes or goes, stop waiting for the old socket and ask again. */
@@ -262,12 +183,11 @@ public class MainActivity extends Activity {
                 @Override
                 public void onReceive(android.content.Context c, android.content.Intent i) {
                     Log.i(TAG, "network changed");
-                    updateWifiLock(c);
                     Outbox.kick(MainActivity.this);
-                    Waiter.wake();
-                    if (web != null)
+                    if (visible && web != null)
                         handler.post(new Runnable() {
                             public void run() {
+                                Box.abort();
                                 web.loadUrl("javascript:try{pollForce()}catch(e){}");
                             }
                         });
@@ -275,6 +195,7 @@ public class MainActivity extends Activity {
             };
             registerReceiver(r,
                 new android.content.IntentFilter(android.net.ConnectivityManager.CONNECTIVITY_ACTION));
+            networkReceiver = r;
         } catch (Throwable t) {
             Log.i(TAG, "watchNetwork FAIL " + t);
         }
@@ -298,6 +219,7 @@ public class MainActivity extends Activity {
             // some handsets do not broadcast the power actions; every battery change is a hint
             f.addAction(android.content.Intent.ACTION_BATTERY_CHANGED);
             registerReceiver(r, f);
+            powerReceiver = r;
         } catch (Throwable t) {
             Log.i(TAG, "watchPower FAIL " + t);
         }
@@ -310,15 +232,11 @@ public class MainActivity extends Activity {
                 (android.app.AlarmManager) ctx.getSystemService(android.content.Context.ALARM_SERVICE);
             android.content.Intent i = new android.content.Intent(ctx, PollReceiver.class);
             android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(ctx, 0, i, 0);
-            am.setExact(android.app.AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + delayMs, pi);
+            am.setExact(android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP, android.os.SystemClock.elapsedRealtime() + delayMs, pi);
             Log.i(TAG, "next poll in " + delayMs + "ms");
         } catch (Throwable t) {
             Log.i(TAG, "alarm FAIL " + t);
         }
-    }
-
-    private void schedulePoll() {
-        scheduleAlarm(this, pollIntervalMs());
     }
 
     @Override
@@ -335,19 +253,21 @@ public class MainActivity extends Activity {
         }
         refreshCharging();
         Box.abort();
-        if (web != null && pageReady)
-            handler.post(new Runnable() {
-                public void run() {
-                    web.loadUrl(
-                        "javascript:try{setHold(" + pageHoldSeconds() + ");pollForce()}catch(e){}");
-                }
-            });
+        resumeSync = pageReady;
+        if (resumeSync) handler.postDelayed(this::resumeInbox, 550);
+    }
+
+    private void resumeInbox() {
+        if (!visible || !resumeSync || web == null || isDestroyed()) return;
+        resumeSync = false;
+        web.evaluateJavascript("if(typeof pollForce==='function')pollForce()", null);
     }
 
     @Override
     public void onWindowFocusChanged(boolean has) {
         super.onWindowFocusChanged(has);
         if (has) {
+            resumeInbox();
             applySoftkeys();
             refreshCharging();
         }
@@ -357,6 +277,8 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         if (rec.recording)
             abortVoice("destroy");
+        if (networkReceiver != null) unregisterReceiver(networkReceiver);
+        if (powerReceiver != null) unregisterReceiver(powerReceiver);
         super.onDestroy();
     }
 
@@ -367,7 +289,8 @@ public class MainActivity extends Activity {
         // drop its recording state.
         abortVoice("pause");
         visible = false;
-        Waiter.wake();
+        Box.abort();
+        SyncService.start(this);
         // The WebView keeps its timers running while the screen is off, so the page would keep
         // polling and mark messages as "seen" that nobody saw — and the notification never fires.
         try {
@@ -380,9 +303,6 @@ public class MainActivity extends Activity {
         super.onPause();
     }
 
-    static int holdSeconds() {
-        return 230;
-    }
     static int pageHoldSeconds() {
         return 230;
     }
@@ -413,7 +333,19 @@ public class MainActivity extends Activity {
             new Thread(() -> {
                 JSONObject result = null;
                 try {
-                    result = Box.get(path, 15000, path.startsWith("/api/wait") ? 275000 : 20000);
+                    boolean wait=path.startsWith("/api/wait");
+                    boolean sync=wait || path.equals("/api/thread");
+                    if(sync && !visible) return;
+                    String url=path;
+                    if(sync) url+=(wait?"&":"?")+"plan="+PhonePlan.revision(MainActivity.this);
+                    if(path.equals("/api/schedule")) result=PhonePlan.today(MainActivity.this);
+                    if(result==null) result=Box.get(url,15000,wait?275000:20000);
+                    if(sync && visible && result!=null){
+                        if (path.contains("timeout=0&")) Log.i(TAG, "inbox resumed");
+                        PhonePlan.apply(MainActivity.this,result);
+                        result.remove("plan");
+                        result.remove("reminders");
+                    }
                 } catch (Exception ex) {
                     Log.w(TAG, "GET " + ex.getClass().getSimpleName());
                 }

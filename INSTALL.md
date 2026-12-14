@@ -55,12 +55,12 @@ adb devices
 
 Expect one device in state `device`. If the KYF39 asks about network use, select **Not restrict to use**. Pairing transfers the origin and handset token over USB. The installer skips an identical APK on the KYF39. If the prompt timed out, allow network use and repeat `./vipa pair`.
 
-Send **VIPA ping** from the handset using Text. Confirm **VIPA pong** on the display. Use Switch twice to check today's plan and body screens. Empty screens are expected on a fresh installation. For a background check, close the phone and run `./vipa ping` on the Mac. Confirm notification and vibration before reporting delivery. Reopen the phone to read the reply.
+Send **VIPA ping** from the handset using Text. Confirm **VIPA pong** on the display. Use Switch twice to check today's plan and body screens. Empty screens are expected on a fresh installation. For a background check, send `VIPA ping` from the handset and close it while the flower is turning. Confirm one notification and vibration before reporting delivery. A request started on the Mac *after* the phone is already asleep can wait for the next sync. Reopen the phone to read the reply.
 
 ## Optional features
 
-- **Voice and calendars.** Run `./vipa options` in a local interactive terminal. Enter a Groq API key for voice and private iCal HTTPS URLs for calendars. Blank input preserves the current setting. Use comma-separated URLs and matching labels such as `personal,work`. The second feed is orange, the other feeds blue. Calendar reminders run on the Mac. Set `language` to `ja` or `en` in private settings only to force one language.
-- **Routine.** Edit `~/.vipa/data/schedule.json`. Times are 24-hour Japan time. The phone caches the plan for up to five minutes. Example below.
+- **Voice and calendars.** Run `./vipa options` in a local interactive terminal. Enter a Groq API key for voice and private iCal HTTPS URLs for calendars. Blank input preserves the current setting. Use comma-separated URLs and matching labels such as `personal,work`. The second feed is orange, the other feeds blue. The Mac refreshes calendar feeds about every five minutes by default. Set `VIPA_ICS_MIN_INTERVAL` in seconds in private settings to override it. Set `language` to `ja` or `en` in private settings only to force one language.
+- **Routine.** Edit `~/.vipa/data/schedule.json`. Times are 24-hour Japan time. The phone keeps today and tomorrow offline. Changes arrive with the next successful sync. Example below.
 - **Daily checks.** Choose the times and city with the owner. Use the optional [task templates](server/DOT.md). These are separate from the inbox subscription.
 - **Codex CLI.** For a fresh installation with a signed-in Codex CLI, use `./vipa setup https://YOUR-DOMAIN.ngrok-free.dev --route codex`. Skip the plugin and cloud tasks. The Mac runs ephemeral read-only turns and local daily checks. Set `location` to a latitude and longitude array for local weather. This route does not use Dot memory.
 
@@ -72,6 +72,17 @@ Send **VIPA ping** from the handset using Text. Confirm **VIPA pong** on the dis
   ]
 }
 ```
+
+## Scheduled checks and offline delivery
+
+1. For an existing install, update the Mac service and handset once. In the VIPA plugin settings select **Refresh tools**. Confirm the plugin provides `vipa_sync_schedule`.
+2. Have the Dot verify all active VIPA timed tasks in Scheduled and [sync their times](server/DOT.md#keep-the-phones-wake-times-in-sync). The times in the template are examples. Change, pause or delete tasks without rebuilding the APK. The server deduplicates each daily reason per Japan date, including after a time change. There is no quiet-hours filter.
+3. Run `./vipa check` for cache age and active count. The private file `~/.vipa/data/dot_schedule.json` holds timing hints. Keep `~/.vipa/data/schedule.json` for the owner's routine. Missing, invalid or week-old hints do not block messages. A direct edit in Scheduled does not trigger an immediate callback. The next timed check reconciles when it has full access. Recent delivery times help if the hint is missing or out of date.
+4. The Mac suggests a wake about three minutes after a scheduled run, or in 30 minutes, whichever comes first. A check that finishes later can arrive on the following sync. The phone retries failed idle requests after 5, 15 and then 30 minutes. Reopen VIPA for an immediate check.
+
+The phone separately stores the next two calendar days and explicit reminders in app-private storage. Once synced, Android alarms work without the Mac or network. The Mac keeps a matching chat entry. The phone matches alert IDs to avoid a second vibration. An offline phone cannot learn about new or cancelled plans until it reconnects. Reboot restores alarms. Force-stopping the app requires reopening it.
+
+For a USB check, inspect `adb shell dumpsys alarm` for VIPA's PollReceiver and, when a reminder is pending, LocalReceiver. After a reply, `adb shell dumpsys activity services os.vipa.life` should show no running sync service and `adb shell dumpsys wifi` should show no VIPA Wi-Fi lock.
 
 ## Troubleshooting
 
@@ -94,6 +105,8 @@ Send **VIPA ping** from the handset using Text. Confirm **VIPA pong** on the dis
 uv pip install --python ~/.vipa/env/bin/python pytest
 ~/.vipa/env/bin/python -m pytest -q server
 ```
+
+With Node.js installed, run `node app/test_inbox.js` to check WebView resume and duplicate delivery without a handset.
 
 For a source build use a JDK, Android SDK Platform 34 and Build Tools 34.0.0, then run ./app/build.sh. Install the resulting app/out/vipa.apk with ./app/install.sh out/vipa.apk. Keep the generated private signing key and password in ~/.vipa backed up together. Android requires matching signatures for an in-place upgrade. Use one signing lineage. The old os.vipa.kiosk and new os.vipa.life have separate storage. Stop the old app after testing.
 

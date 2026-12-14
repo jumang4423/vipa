@@ -5,6 +5,7 @@ import time
 
 import httpx
 import store as s
+import sync
 
 
 def bootstrap():
@@ -52,6 +53,17 @@ def check():
             "select count(*) from subscriptions where expires>?", (time.time(),)
         ).fetchone()[0]
         print("route", cfg["route"], "active subscriptions", n)
+        if cfg["route"] == "dot":
+            hint = sync.load()
+            if hint and -60 <= (s.now() - hint.observed_at).total_seconds() < 7 * 86400:
+                print(
+                    "Dot timing cache",
+                    len(hint.tasks),
+                    "active, observed",
+                    hint.observed_at.isoformat(),
+                )
+            else:
+                print("Dot timing cache unavailable or stale. Using fallback sync.")
         if cfg["route"] == "dot" and not n:
             failures.append("subscription")
         print(

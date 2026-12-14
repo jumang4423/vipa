@@ -123,11 +123,21 @@ def pending(c):
     ).fetchone()[0]
 
 
+def wire_message(row):
+    msg = dict(row)
+    key = msg.pop("key")
+    if key.startswith(("event:", "alarm:")):
+        msg["alert_id"] = digest(key)
+    if key.startswith("event:"):
+        msg["calendar"] = True
+    return msg
+
+
 def inbox(c, since):
     rows = [
-        dict(x)
+        wire_message(x)
         for x in c.execute(
-            "select seq,role,text,ts from messages where epoch=? and seq>? order by seq limit 100",
+            "select seq,role,text,ts,key from messages where epoch=? and seq>? order by seq limit 100",
             (epoch(c), since),
         )
     ]
@@ -151,14 +161,20 @@ def diary(c, date):
     )
 
 
-def schedule(date):
-    obj = json.loads((DATA / "schedule.json").read_text())
+def calendar_events():
     path = DATA / "now.json"
-    if path.exists():
+    return json.loads(path.read_text())["events"] if path.exists() else []
+
+
+def schedule(date, events=None):
+    obj = json.loads((DATA / "schedule.json").read_text())
+    if events is None:
+        events = calendar_events()
+    if events:
         import ical
 
         names = ical.feed_names(ical.feeds())
-        for e in json.loads(path.read_text())["events"]:
+        for e in events:
             if e["start"][:10] == date and not e["all_day"]:
                 obj["items"].append(
                     dict(

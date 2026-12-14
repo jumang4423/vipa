@@ -1,4 +1,4 @@
-"""本人が接続済みのPlaywright拡張機能を通じてGoogle Tasksを読む。"""
+"""Read Google Tasks using the owner's already connected Playwright extension."""
 
 import json
 import os
@@ -20,7 +20,7 @@ def browser(js):
             r'"PLAYWRIGHT_MCP_EXTENSION_TOKEN"\s*:\s*"([^"]+)"', config.read_text()
         )
         if not match:
-            raise ValueError("Playwright拡張機能が未設定です。")
+            raise ValueError("Playwright extension not configured")
         env["PLAYWRIGHT_MCP_EXTENSION_TOKEN"] = match[1]
     env.setdefault(
         "PLAYWRIGHT_MCP_EXECUTABLE_PATH",
@@ -38,7 +38,7 @@ def browser(js):
                 timeout=timeout,
             )
             if r.returncode:
-                raise ValueError("Playwright " + args[0] + " に失敗しました。")
+                raise ValueError("Playwright " + args[0] + " failed")
             return r.stdout
 
         try:
@@ -52,7 +52,7 @@ def read(owner):
     js = (s.HERE / "read_tasks.js").read_text().replace("__OWNER__", json.dumps(owner))
     rows = browser(js)
     if not isinstance(rows, list):
-        raise ValueError("タスク一覧の形式が不正です。")
+        raise ValueError("Invalid task list")
     return {"as_of": s.now().isoformat(timespec="seconds"), "open": rows}
 
 
@@ -62,7 +62,7 @@ _until = 0
 
 
 def snapshot():
-    """取得結果は短時間だけ保持し、前日の相対日付を翌日に持ち越さない。"""
+    """Cache successful reads briefly. Never serve yesterday's relative dates."""
     global _cache, _until
     owner = s.conf().get("tasks_account")
     if not owner:
@@ -75,7 +75,7 @@ def snapshot():
             result = read(owner)
             ttl = 300
         except (ValueError, OSError, subprocess.SubprocessError):
-            print("Google Tasksを取得できません。", flush=True)
+            print("Google Tasks unavailable", flush=True)
             result = {"status": "unavailable"}
             ttl = 60
         _cache = (key, result)

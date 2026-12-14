@@ -5,7 +5,14 @@ import android.content.SharedPreferences;
 import android.util.Log;
 import org.json.JSONObject;
 
-/** サーバーに新着が届くまで1本の接続で応答を待ち、定期的な問い合わせによる電池消費を抑える。 */
+/**
+ * One held request instead of a poll.
+ *
+ * The phone asks /api/wait once and the server keeps the request open until there is
+ * something to say. Between answers nothing is sent, so the radio sleeps; when a message
+ * does appear, the packet that carries it wakes the CPU (Android 5.1 has no Doze) and this
+ * thread notifies the user. That is the whole trick: no push service, and no polling.
+ */
 final class Waiter {
     private static final String TAG = "VIPA";
     private static final long STALE = 20 * 60 * 1000L;
@@ -19,14 +26,14 @@ final class Waiter {
 
     private Waiter() {}
 
-    /** 回線変更時は待機中の接続を破棄し、新しい回線で受信を再開する。 */
+    /** Wi-Fi came back (or went away): drop whatever is in flight and ask again at once. */
     static synchronized void wake() {
         nudge = true;
         Waiter.class.notifyAll();
         Box.abort();
     }
 
-    /** 受信が正常な間は予備のアラームから通信しない。 */
+    /** True while the held request is healthy; the alarm fallback then stays silent. */
     static boolean fresh() {
         return System.currentTimeMillis() - lastOk < STALE;
     }
@@ -45,7 +52,7 @@ final class Waiter {
             }, "vipa-wait");
             thread.setDaemon(true);
             thread.start();
-            Log.i(TAG, "受信待ちを開始");
+            Log.i(TAG, "waiter started");
         }
     }
 
@@ -53,9 +60,10 @@ final class Waiter {
         long backoff = 0;
         while (true) {
             if (nudge) { backoff = 0; nudge = false; }
-            // 接続状態の変更を取りこぼしてもWi-Fiのロックが残らないようにする。
+            // A missed connectivity broadcast must not leave the Wi-Fi radio awake with no AP.
             MainActivity.updateWifiLock(app);
-            // 画面を表示している間は画面側に受信を任せ、二重の通信を避ける。
+            // While the page holds its own request, this one stands down: two requests a minute
+            // doubles the traffic. If the page ever dies, STALE lets the alarm take over.
             if (MainActivity.visible) {
                 sleep(60000);
                 continue;
@@ -65,19 +73,19 @@ final class Waiter {
                 int last = sp.getInt("lastSeq", 0);
                 int hold = MainActivity.holdSeconds();
                 long t0 = System.currentTimeMillis();
-                Log.i(TAG, "受信位置=" + last + " 待機時間=" + hold + "s");
+                Log.i(TAG, "hold since=" + last + " for " + hold + "s");
                 JSONObject o =
                     Box.get("/api/wait?since=" + last + "&timeout=" + hold, 12000, (hold + 30) * 1000);
-                Log.i(TAG, "受信待ち終了 " + (System.currentTimeMillis() - t0) + "ms");
-                if (o == null) { // トンネルが一時的に利用できないときは再試行の間隔を空ける。
-                    throw new java.io.IOException("接続できません");
+                Log.i(TAG, "hold done " + (System.currentTimeMillis() - t0) + "ms");
+                if (o == null) { // 502/503 from the tunnel: do not hammer it
+                    throw new java.io.IOException("Unavailable");
                 }
                 lastOk = System.currentTimeMillis();
                 backoff = 0;
                 Box.consume(app, o);
             } catch (Throwable t) {
                 backoff = backoff == 0 ? RETRY_MIN : Math.min(backoff * 2, RETRY_MAX);
-                Log.i(TAG, "受信待ちに失敗 " + t + " 再試行まで" + backoff + "ms");
+                Log.i(TAG, "wait FAIL " + t + " retry in " + backoff + "ms");
                 sleep(backoff);
             }
         }

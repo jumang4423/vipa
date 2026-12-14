@@ -20,7 +20,7 @@ NAME = "vipa.message.received"
 EMPTY = {"type": "object", "properties": {}, "additionalProperties": False}
 EVENT = dict(
     name=NAME,
-    description="ペアリング済みのKYF39から届いた本人のメッセージ。",
+    description="A message from the paired KYF39 owner.",
     delivery=["webhook"],
     inputSchema=EMPTY,
     payloadSchema=dict(
@@ -46,10 +46,10 @@ def send(url, secret, sub, msgid, obj):
         or u.fragment
         or not host.endswith((".openai.com", ".chatgpt.com"))
     ):
-        raise ValueError("コールバック先のホストが不正です。")
+        raise ValueError("callback host")
     ip = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)[0][4][0]
     if not ipaddress.ip_address(ip).is_global:
-        raise ValueError("コールバック先のアドレスが不正です。")
+        raise ValueError("callback address")
     conn = http.client.HTTPSConnection(host, 443, timeout=10)
     raw = socket.create_connection((ip, 443), timeout=10)
     try:
@@ -73,7 +73,7 @@ def send(url, secret, sub, msgid, obj):
         )
         res = conn.getresponse()
         if not 200 <= res.status < 300:
-            raise ValueError("イベントを配信できませんでした。")
+            raise ValueError("delivery")
         return res.read(8192)
     finally:
         conn.close()
@@ -83,7 +83,7 @@ def send(url, secret, sub, msgid, obj):
 def subscribe(p):
     d = p["delivery"]
     if p["name"] != NAME or p.get("arguments") or d["mode"] != "webhook":
-        raise ValueError("購読条件が不正です。")
+        raise ValueError("filter")
     sid = "sub_" + s.digest(d["url"] + NAME)[:32]
     challenge = secrets.token_urlsafe(32)
     body = send(
@@ -94,7 +94,7 @@ def subscribe(p):
         dict(type="verification", challenge=challenge),
     )
     if not hmac.compare_digest(json.loads(body)["challenge"], challenge):
-        raise ValueError("コールバックを検証できませんでした。")
+        raise ValueError("challenge")
     expires = s.now() + s.dt.timedelta(days=7)
     with s.db(True) as c:
         c.execute("delete from subscriptions")
@@ -111,7 +111,7 @@ def deliver(m):
             "select * from subscriptions where expires>?", (time.time(),)
         ).fetchone()
     if not sub:
-        raise ValueError("有効なイベント購読がありません。")
+        raise ValueError("no subscription")
     event_id = "evt_" + m["key"]
     with s.db() as c:
         recent = s.recent(c, m, 6, 500)
@@ -191,7 +191,7 @@ def rpc(method, p):
             name = p["name"]
             obj = a.TOOLS[name][0].model_validate(p.get("arguments", {}))
             if name == "vipa_routine":
-                # ブラウザの読み取り中にSQLiteの書き込みを妨げない。
+                # A browser read must not hold a SQLite writer lock.
                 val = a.query(None, name, obj)
             else:
                 with s.db(True) as c:
@@ -225,7 +225,7 @@ async def handle(req: Request):
     except Exception as e:
         if data.get("method") != "server/discover":
             print(
-                "RPCの処理に失敗",
+                "rpc failure",
                 str(data.get("method"))[:40],
                 type(e).__name__,
                 flush=True,
@@ -233,10 +233,10 @@ async def handle(req: Request):
         obj["error"] = (
             dict(
                 code=-32015,
-                message="コールバックの検証に失敗しました。",
+                message="callback verification failed",
                 data=dict(reason="challenge_failed"),
             )
             if data.get("method") == "events/subscribe"
-            else dict(code=-32601, message="未対応のメソッドです。")
+            else dict(code=-32601, message="unsupported method")
         )
     return obj

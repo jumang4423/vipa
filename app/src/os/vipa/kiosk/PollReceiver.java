@@ -7,14 +7,20 @@ import android.content.SharedPreferences;
 import android.util.Log;
 import org.json.JSONObject;
 
-/** 通常はWaiterが受信する。プロセス終了などで停止していた場合に限り、一度取得して受信処理を再開する。 */
+/**
+ * The safety net, not the main channel.
+ *
+ * The waiter holds one request open, which is what normally delivers messages. This alarm
+ * only makes sure that thread is alive: if it is healthy this does no network at all, and if
+ * it died (the process was killed) it fetches once and restarts the waiter.
+ */
 public class PollReceiver extends BroadcastReceiver {
     private static final String TAG = "VIPA";
 
     @Override
     public void onReceive(final Context c, Intent i) {
         final Context ctx = c.getApplicationContext();
-        MainActivity.initServer(ctx); // このアラームからプロセスが起動した可能性がある。
+        MainActivity.initServer(ctx); // the process may have been started by this alarm
         Waiter.ensure(ctx);
         Outbox.kick(ctx);
 
@@ -39,7 +45,7 @@ public class PollReceiver extends BroadcastReceiver {
                     JSONObject o = Box.get("/api/out?since=" + last, 4000, 5000);
                     Box.consume(ctx, o);
                 } catch (Throwable t) {
-                    Log.i(TAG, "受信確認に失敗 " + t);
+                    Log.i(TAG, "poll FAIL " + t);
                 } finally {
                     if (wl != null) {
                         try {

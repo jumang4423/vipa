@@ -25,7 +25,8 @@
     </svg><span id="typing-text"></span></div>
   </div>
 <script>
-/* 新着が届くまでリクエストを一つだけ開き、届いた分だけ描画する。 */
+/* Hold one request open and draw only what is new. The server answers the moment
+   something exists, so this is a push channel without a push service. */
 
 var API='', pending={}, serial=Math.floor(Math.random()*1000000);
 function Request(){
@@ -41,14 +42,14 @@ function receive(id,body){
   x.status=200;x.responseText=body;x.onload();
 }
 var retryMs = 3000;
-var POLL_HOLD = 230;     // サーバーで応答を保留する秒数
+var POLL_HOLD = 230;     // seconds the server may keep the request open
 
 var thread = document.getElementById('thread');
 var typing = document.getElementById('typing');
 var typingText = document.getElementById('typing-text');
 var since = 0, busy = false, xhr = null, gen = 0, tick = 0;
 
-/* 簡易Markdown表示 */
+/* ---------- markdown (just enough) ---------- */
 function esc(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
                   .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -95,8 +96,9 @@ function md(src) {
   return out.join('');
 }
 
-/* 画面表示 */
-/* WebViewの種類によっては文書全体がスクロールするため、会話欄と文書の両方を確認する。 */
+/* ---------- view ---------- */
+/* The scroll container is not always the same one: on some WebViews the flex
+   height collapses and the document scrolls instead. Check both. */
 function threadScrolls() { return thread.scrollHeight > thread.clientHeight + 4; }
 
 function activeScroller() {
@@ -166,7 +168,7 @@ function showRecording(){
 }
 function hideRecording(){recordingAt=0;rec.className='rec';tickClock();}
 
-// 起動時は最新のページだけ取得する。先頭で上キーを押すと一つ前のページを読み込む。
+// Cold start reads the newest page only. Up at the top loads the previous page.
 var oldest=0,more=false,loadingOlder=false;
 function older(){
   if(loadingOlder || !oldest) return;
@@ -190,7 +192,7 @@ function older(){
   x.send();
 }
 
-/* 新着の受信 */
+/* ---------- poll ---------- */
 function poll() {
   if (document.hidden) return;
   if (busy) return;
@@ -198,7 +200,7 @@ function poll() {
   var mine = ++gen;
   var x = new Request();
   xhr = x;
-  // キャッシュを避けるため、毎回異なる番号をURLに付ける。
+  // the counter makes every request a fresh URL, so no cache can answer it
   var initial = since===0 && !oldest;
   x.open('GET', initial ? '/api/thread' : API + '/api/wait?since=' + since + '&timeout=' + POLL_HOLD + '&n=' + (++tick), true);
   x.timeout = (POLL_HOLD + 15) * 1000;
@@ -215,7 +217,8 @@ function poll() {
         oldest=ms.length?ms[0].seq:-1;
         more=d.more;
       }
-      // 会話が空になったときやサーバーの受信位置が戻ったときは、再読み込みせず表示を作り直す。
+      // the box was emptied or the gateway restarted: start over, cleanly, without
+      // a page reload (this handset's WebView sometimes keeps the old DOM on reload)
       if (d.last !== undefined && d.last < since) {
         thread.innerHTML = '';
         since = 0;
@@ -226,12 +229,13 @@ function poll() {
       var follow = !threadScrolls() || thread.scrollTop+thread.clientHeight>=thread.scrollHeight-8;
       var fresh = 0;
       for (var i = 0; i < ms.length; i++) {
-        if (ms[i].seq <= since) continue;        // 描画済み
+        if (ms[i].seq <= since) continue;        // already drawn
         addBubble(ms[i].role, ms[i].text);
         since = ms[i].seq;
         fresh++;
       }
-      // 端末を閉じた後に二重通知しないよう、実際に描画した位置をJava側へ伝える。
+      // tell the Java side what has actually been drawn: a message seen here must not
+      // be announced again when the phone is closed
       if (!document.hidden && window.vipa && window.vipa.seen) {
         try { window.vipa.seen(since); } catch (e) {}
       }
@@ -262,7 +266,7 @@ function setHold(seconds) {
   if (seconds > 0) POLL_HOLD = seconds;
 }
 
-/* 画面の復帰時にJavaから呼び出し、以前の受信待ちを取り消して再接続する。 */
+/* Called from Java when the screen comes back: drop whatever was in flight and ask again. */
 function pollForce() {
   retryMs = 3000;
   refreshPanels();
@@ -272,7 +276,7 @@ function pollForce() {
   poll();
 }
 
-/* 予定の画面 */
+/* ---------- schedule screen (Switch key) ---------- */
 var sched = null;
 var schedOn = false;
 var schedEl = document.getElementById('sched');
@@ -285,7 +289,7 @@ function minutes(hhmm) {
   return (parseInt(p[0], 10) || 0) * 60 + (parseInt(p[1], 10) || 0);
 }
 
-// 当日のデータだけを再利用する。通信に失敗しても取得済みの内容は残す。
+// Reuse only today's data. Network failures must not erase a usable snapshot.
 var panels = {schedule:{ttl:300000}, day:{ttl:120000}};
 function refreshPanels(){
   if (document.hidden) return;
@@ -372,7 +376,7 @@ function renderSchedule() {
 
 }
 
-var view = 0;   // 0は会話、1は予定、2は身体の記録
+var view = 0;   // 0 thread, 1 routine, 2 health
 
 function heading() {
   var d=new Date();
@@ -401,7 +405,7 @@ function toggleView() {
   applyView();
 }
 
-/* 身体の記録の画面 */
+/* ---------- health screen (third view) ---------- */
 var healthOn = false;
 var healthEl = document.getElementById('health');
 var healthData = null;
@@ -449,10 +453,10 @@ function renderHealth() {
   }
 }
 
-/* 左右キーで大きくスクロールする。 */
+/* left/right: change day on the health screen, scroll anywhere else */
 function navLR(dir) { scrollByPx(dir * 280); }
 
-/* Java側から呼び出す操作 */
+/* ---------- called from Java ---------- */
 function sk(dy) { scrollByPx(dy); }
 
 function nextPage() {

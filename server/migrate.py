@@ -1,4 +1,4 @@
-"""再実行できるオフライン移行処理。元ファイルを書き換える旧版の読み取り処理は呼ばない。"""
+"""Offline, repeatable import. Never call the legacy reader (it can rewrite old files)."""
 
 import json
 import os
@@ -29,7 +29,7 @@ def migrate(src):
     old.close()
     days = sorted((base / "days").glob("*.json"))
     if not days or not sessions:
-        raise ValueError("移行元に日別の記録または会話がありません。")
+        raise ValueError("empty legacy source")
     seen = set()
     with s.db(True) as c:
         for f in days + [
@@ -48,7 +48,7 @@ def migrate(src):
             ).fetchone()
             if before and before[0] != s.digest(body) and f in days:
                 raise ValueError(
-                    f"移行後に {f.name} が変わりました。切り替え前に差分を確認してください。"
+                    f"legacy changed since import: {f.name}, reconcile before cutover"
                 )
             c.execute(
                 "insert or ignore into original values(?,?,?)",
@@ -60,7 +60,7 @@ def migrate(src):
                 if not e.get("id"):
                     e["id"] = "legacy-" + s.digest(f.stem + ":" + str(i))[:20]
                 if e["id"] in seen:
-                    raise ValueError("移行元のIDが重複しています。")
+                    raise ValueError("duplicate legacy id")
                 seen.add(e["id"])
                 c.execute(
                     "insert or ignore into diary(id,day,body) values(?,?,?)",
@@ -70,13 +70,13 @@ def migrate(src):
                 if rec["day"] != f.stem or (
                     rec["rev"] == 1 and json.loads(rec["body"]) != e
                 ):
-                    raise ValueError("移行した記録が一致しません。")
+                    raise ValueError("mismatch")
         c.executemany("insert or ignore into sessions values(?,?,?)", sessions)
         c.executemany("insert or ignore into archive values(?,?,?,?,?)", rows)
         if sorted(rows) != [
             tuple(x) for x in c.execute("select * from archive order by mid")
         ]:
-            raise ValueError("会話履歴が一致しません。")
+            raise ValueError("archive mismatch")
     for f in [
         plugin / "schedule.json",
         base / "now.json",
@@ -88,9 +88,9 @@ def migrate(src):
     if json.loads((plugin / "schedule.json").read_text()) != json.loads(
         (s.DATA / "schedule.json").read_text()
     ):
-        raise ValueError("日課が一致しません。")
+        raise ValueError("routine mismatch")
     print(
-        "照合済み（日数、記録数、会話数、メッセージ数の順）",
+        "verified days, entries, sessions, messages:",
         len(days),
         len(seen),
         len(sessions),
@@ -101,7 +101,7 @@ def migrate(src):
 if __name__ == "__main__":
     os.umask(0o077)
     if len(sys.argv) != 2 and not (s.ROOT / "settings.json").exists():
-        raise SystemExit("ngrokのHTTPS接続先を指定してください。")
+        raise SystemExit("Provide the ngrok HTTPS origin")
     for d in ["run", "backup"]:
         (s.ROOT / d).mkdir(mode=0o700, parents=True, exist_ok=True)
     src = Path.home() / ".hermes"

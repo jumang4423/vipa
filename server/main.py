@@ -40,15 +40,15 @@ def daily():
     if t.hour == 14:
         if not missing:
             return
-        text = "・".join(missing) + "は何を食べましたか。"
+        text = "What did you have for " + " and ".join(missing) + "?"
     elif t.hour == 19:
-        text = "今日は酒を飲みましたか。気分はどうですか。"
+        text = "Did you drink alcohol today? How are you feeling?"
     else:
         parts = []
         try:
             coords = s.conf().get("location")
             if not coords:
-                raise ValueError("天気の地域が未設定です。")
+                raise ValueError("no weather location")
             f = (
                 httpx.get(
                     "https://api.open-meteo.com/v1/forecast",
@@ -65,10 +65,10 @@ def daily():
                 .json()["daily"]
             )
             parts.append(
-                f"最高{round(f['temperature_2m_max'][0])}℃、降水確率{f['precipitation_probability_max'][0]}%"
+                f"High of {round(f['temperature_2m_max'][0])}°C, chance of rain {f['precipitation_probability_max'][0]}%"
             )
         except Exception:
-            print("天気を取得できません。", flush=True)
+            print("weather unavailable", flush=True)
         parts += [
             e["at"] + " " + e["title"]
             for e in s.schedule(s.day())["items"]
@@ -219,7 +219,7 @@ async def voice(req: Request):
     if not re.fullmatch("[a-z0-9-]{16,64}", req.headers.get("x-request-id", "")):
         raise HTTPException(400)
     if not s.conf().get("GROQ_API_KEY"):
-        raise HTTPException(422, "音声入力は無効です。")
+        raise HTTPException(422, "voice disabled")
     key = req.headers["x-request-id"]
     with s.db() as c:
         old = c.execute(
@@ -257,7 +257,7 @@ def speech_options():
     if language and language != "auto":
         options["language"] = language
     else:
-        # 発話中の言語の切り替えを認識できるよう、Whisperに日英交互の例を渡す。
+        # Alternate languages in the context so Whisper keeps code switches.
         options["prompt"] = (
             "こんにちは。 Hello, how are you? 今日はどうですか？ See you tomorrow."
         )
@@ -277,7 +277,7 @@ async def transcribe(req, audio):
             )
             data = r.raise_for_status().json()
         except Exception:
-            raise HTTPException(502, "文字起こしに失敗しました。")
+            raise HTTPException(502, "transcription failed")
     text = data.get("text", "").strip()
     if (
         not text
@@ -287,7 +287,7 @@ async def transcribe(req, audio):
             and all(x.get("no_speech_prob", 0) > 0.75 for x in data["segments"])
         )
     ):
-        raise HTTPException(422, "音声を聞き取れませんでした。")
+        raise HTTPException(422, "unclear")
     return submit(req, text)
 
 

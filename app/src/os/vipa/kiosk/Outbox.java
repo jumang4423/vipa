@@ -9,7 +9,7 @@ import java.net.*;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** 送信ごとに1ファイルを保存する。応答が失われても同じ依頼IDで再送する。 */
+/** One file per deliberate send. Never retry with a new key after a lost response. */
 final class Outbox {
     private static final int CHUNK = 65536;
     private static long delay = 3000;
@@ -27,7 +27,7 @@ final class Outbox {
             stream.getFD().sync();
         }
         if (!tmp.renameTo(new File(dir(ctx), name + (voice ? ".m4a" : ".txt"))))
-            throw new IOException("送信待ちに登録できません");
+            throw new IOException("Cannot queue");
         kick(ctx);
     }
 
@@ -59,14 +59,14 @@ final class Outbox {
                                                  .show());
                             continue;
                         }
-                        throw new IOException("送信に失敗");
+                        throw new IOException("Send failed");
                     }
                     if (!file.delete())
                         throw new IOException();
                 }
             } catch (Exception e) {
                 retry = true;
-                android.util.Log.i("VIPA", "再送待ち　" + e.getClass().getSimpleName());
+                android.util.Log.i("VIPA", "Queued for retry: " + e.getClass().getSimpleName());
             } finally {
                 long pause = retry ? delay : 0;
                 if (retry) delay = Math.min(180000, delay * 2);
@@ -81,7 +81,7 @@ final class Outbox {
         boolean voice = f.getName().endsWith(".m4a");
         int size = (int) f.length();
         boolean split = voice && size > CHUNK;
-        // 応答を受け取れないときは同じ部分を再送できる。サーバーは保存済みの位置を返す。
+        // A lost acknowledgement can replay a part. The server returns its durable offset.
         try (RandomAccessFile in = new RandomAccessFile(f, "r")) {
             byte[] buf = new byte[8192];
             int offset = 0;
@@ -118,17 +118,17 @@ final class Outbox {
                         return code;
                     }
                     int next = c.getHeaderFieldInt("X-Upload-Offset", -1);
-                    Box.read(c.getInputStream()); // TLS接続を再利用できる状態に戻す。
+                    Box.read(c.getInputStream()); // return the TLS socket to the pool
                     if (code == 202) return code;
                     if (!split || next <= offset || next >= size)
-                        throw new IOException("送信再開位置が不正です");
+                        throw new IOException("Invalid upload offset");
                     offset = next;
                 } catch (Exception e) {
                     c.disconnect();
                     throw e;
                 }
             }
-            throw new IOException("送信データが空です");
+            throw new IOException("Empty upload");
         }
     }
 }

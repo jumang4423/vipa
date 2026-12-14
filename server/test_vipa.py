@@ -49,7 +49,7 @@ def read():
         return s.diary(c, s.day())
 
 
-meal = dict(kind="meal", text="野菜", kcal=330, p=6, ts="12:30")
+meal = dict(kind="meal", text="vegetables", kcal=330, p=6, ts="12:30")
 
 
 def test_edit():
@@ -163,8 +163,9 @@ def test_no_spam():
     apply("one", add=[meal, dict(meal, text="breakfast", ts="08:00")])
     with s.db(True) as c:
         for reason, text in [
-            ("meal_check", "昼食は？"),
-            ("morning", "天気"),
+            ("meal_check", "What did you have for lunch?"),
+            ("morning", "Weather"),
+            ("deadline", "Followers"),
             ("deadline", "フォロワー数"),
         ]:
             assert (
@@ -296,14 +297,14 @@ def test_realistic_tool_sequence():
     saved = call(
         "vipa_record",
         request_id="first",
-        add=[dict(kind="meal", text="干し芋1本", kcal=180)],
+        add=[dict(kind="meal", text="1 dried sweet potato", kcal=180)],
     )[0]
     call("vipa_reply", request_id="first", text="Recorded")
     begin("second")
     call(
         "vipa_record",
         request_id="second",
-        update=[dict(id=saved["id"], rev=1, text="干し芋2本", kcal=360)],
+        update=[dict(id=saved["id"], rev=1, text="2 dried sweet potatoes", kcal=360)],
     )
     d = call("vipa_day")
     assert len(d["entries"]) == 1 and d["kcal"] == 360
@@ -345,7 +346,7 @@ def test_ambiguous_delivery_is_not_rerun(monkeypatch):
 def test_multiple_missed_outputs():
     with s.db(True) as c:
         for i in range(130):
-            s.post(c, str(i), "assistant", "通知")
+            s.post(c, str(i), "assistant", "Notification")
     s.init()
     with s.db() as c:
         first = s.inbox(c, 0)
@@ -357,7 +358,7 @@ def test_multiple_missed_outputs():
 
 def test_day_edit_no_data_loss():
     x = apply("first", add=[dict(meal, p=2.5, f=1.1, c=2.8)])[0]
-    apply("next", update=[dict(id=x["id"], rev=1, text="別の量")])
+    apply("next", update=[dict(id=x["id"], rev=1, text="Different portion")])
     assert {k: read()["entries"][0][k] for k in ("p", "f", "c", "ts")} == dict(
         p=2.5, f=1.1, c=2.8, ts="12:30"
     )
@@ -580,7 +581,7 @@ def test_policy_per_request_and_version(monkeypatch):
     for name in ("criteria", "philosophy"):
         assert doc[name] == (s.HERE / (name + ".md")).read_text().strip()
     assert call("reply", "b", text="foo")["isError"]
-    notice = dict(text="昼食は？", reason="meal_check", evidence="no meal")
+    notice = dict(text="What did you have for lunch?", reason="meal_check", evidence="no meal")
     assert call("notify", "a", **notice)["isError"]
     assert call("notify", "daily", **notice)["isError"]
     call("criteria", "daily")
@@ -622,8 +623,8 @@ def test_delivery_probe_across_clear():
         assert len(s.inbox(c, 0)["messages"]) == 1
         assert send("one", "Reply today") == "queued"
         assert send("two", "Reply today").startswith("duplicate")
-        assert send("lunch", "昼食は？", "meal_check") == "queued"
-        assert send("lunch2", "お昼は？", "meal_check").startswith("duplicate")
+        assert send("lunch", "What did you have for lunch?", "meal_check") == "queued"
+        assert send("lunch2", "Lunch?", "meal_check").startswith("duplicate")
 
 
 def test_clean_install_and_resume(tmp_path, monkeypatch):

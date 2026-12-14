@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 import actions as a
+import policy
 import auth
 import store as s
 from fastapi import APIRouter, Request, Response
@@ -30,6 +31,10 @@ EVENT = dict(
             "request_id": {"type": "string"},
             "text": {"type": "string"},
             "recent": {"type": "string"},
+            "policy": {
+                "type": "string",
+                "description": "Full VIPA criteria and philosophy with a receipt specific to this request.",
+            },
         },
         required=["request_id", "text"],
         additionalProperties=False,
@@ -121,9 +126,13 @@ def deliver(m):
     if not sub:
         raise ValueError("no subscription")
     event_id = "evt_" + m["key"]
-    with s.db() as c:
-        recent = s.recent(c, m, 6, 500)
-    data = dict(request_id=m["key"], text=m["text"], recent=s.dump(recent))
+    with s.db(True) as c:
+        if m["epoch"] != s.epoch(c):
+            return
+        recent = s.recent(c, m, 6, 500) if m["text"] != "VIPA ping" else []
+        data = dict(request_id=m["key"], text=m["text"], recent=s.dump(recent))
+        if s.conf().get("inline_policy", True):
+            data["policy"] = policy.envelope(c, m["key"])
     send(
         sub["url"],
         sub["secret"],
@@ -163,7 +172,7 @@ def rpc(method, p):
             if v in ("2025-03-26", "2025-06-18", "2025-11-25")
             else "2025-11-25",
             capabilities=dict(tools={}, events={}),
-            serverInfo=dict(name="VIPA", version="2.1"),
+            serverInfo=dict(name="VIPA", version="2.2"),
         )
     if method == "ping":
         return {}
@@ -186,7 +195,7 @@ def rpc(method, p):
                     description=desc,
                     inputSchema=schema(model),
                     annotations=dict(
-                        readOnlyHint=model in (a.Date, a.Range, a.Criteria),
+                        readOnlyHint=model in (a.Date, a.Routine, a.Range, a.Criteria),
                         destructiveHint=model in (a.Change, a.sync.Snapshot),
                         openWorldHint=False,
                     ),

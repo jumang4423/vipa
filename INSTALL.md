@@ -41,7 +41,7 @@ If settings exist, use `./vipa check` first. Run `./vipa setup` without argument
 
 1. Open [ChatGPT Plugins](https://chatgpt.com/plugins). Add a custom MCP server named VIPA. Use OAuth and the printed HTTPS URL ending in `/mcp`. Use the owner's account. If custom MCP events are unavailable, see the Codex alternative below.
 2. Review [what is shared](#privacy-and-access). The owner should check the pairing page domain against their own ngrok origin and run `./vipa approve` on the Mac for this connection only. Type the displayed 12-character code at the hidden prompt. Choose Continue in the browser within two minutes. If expired, restart the connection.
-3. Inspect the tools. If `vipa_criteria` is missing, use **Refresh tools** in the VIPA plugin settings. Create or update just one [VIPA inbox](server/DOT.md). In [Scheduled](https://chatgpt.com/scheduled), confirm the trigger is `vipa.message.received` and the task is monitoring. A connected plugin alone is insufficient.
+3. Inspect the tools. If `vipa_criteria` or the `policy_receipt` argument on `vipa_reply` is missing, use **Refresh tools** in the VIPA plugin settings. Create or update just one [VIPA inbox](server/DOT.md). In [Scheduled](https://chatgpt.com/scheduled), confirm the trigger is `vipa.message.received` and the task is monitoring. A connected plugin alone is insufficient.
 4. Run `./vipa check`. Expect local and tunnel OK and one active subscription for the Dot route. Run `./vipa ping` to send one visible test. A matching reply proves the Mac-to-Dot round trip. It does not prove delivery to the handset.
 
 ## 4. Pair and test the phone
@@ -92,10 +92,18 @@ For a USB check, inspect `adb shell dumpsys alarm` for VIPA's PollReceiver and, 
 | Local check fails | Check port 8100, the persistent checkout path and the core log. Run `./vipa setup` to restore launch agents. |
 | Tunnel check fails | Check the ngrok login, reserved domain, active tunnels and ngrok log. Never share the log unredacted. |
 | No subscription | Verify the event trigger in Scheduled. Reconnect the plugin if needed. Avoid creating a second inbox. |
-| Ping queued without a reply | Inspect the latest inbox run. Confirm it calls vipa_criteria first and uses the event request_id for both calls. |
+| Ping queued without a reply | Inspect the latest inbox run. Confirm it uses the event request_id and either the inline policy receipt or a fresh vipa_criteria read. |
 | Server receives pong but phone does not | Check network permission and the package name. Run `./vipa pair` with the lid open. |
 | APK signature mismatch | Use the original signing key or matching release. Uninstalling may destroy unsent messages. |
 | A source is unavailable | Check the specific account or feed privately. Do not treat an unavailable source as empty. |
+
+## Reply latency
+
+Update the existing VIPA inbox instructions from [DOT.md](server/DOT.md) after refreshing plugin tools. Keep the event trigger. The reasoning effort can be adjusted for this inbox alone. A lighter setting may help short exchanges. Keep ordinary Dot settings unchanged.
+
+The Mac handles exact lookups without an agent when possible. Calendar answers require recent data from every configured feed. Meal lookups show logged items only. Explicit Tasks lookups can start the configured browser reader in parallel with Dot. For a count, the Mac waits up to seven seconds for the shared reader before handing off. Read results can be cached for up to five minutes. No periodic browser reads are added.
+
+To disable local shortcuts and Tasks prefetch, set `quick_reads` to `false` in the private settings. Set `inline_policy` to `false` to require the separate policy read on every Dot event. Scheduled notifications always use a separate policy read. Run `./vipa restart` after changes.
 
 ## Recovery and continuity
 

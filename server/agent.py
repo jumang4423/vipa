@@ -8,6 +8,8 @@ import time
 import actions as a
 import events
 import policy
+import quick
+import tasks
 import store as s
 from pydantic import Field
 
@@ -135,6 +137,20 @@ def work():
         if m["stage"] == "codex":
             finish(m, answer(m))
         else:
+            if (
+                not m["tries"]
+                and quick.wants_tasks(m["text"])
+                and s.conf().get("quick_reads", True)
+            ):
+                revision = policy.read()["revision"]
+                text = quick.count_answer(m["text"], tasks.prefetch())
+                # The owner may have cleared the thread during the browser read.
+                with s.db(True) as c:
+                    if m["epoch"] != s.epoch(c):
+                        return
+                    if text and policy.read()["revision"] == revision:
+                        a.reply(c, a.Reply(request_id=m["key"], text=text))
+                        return
             events.deliver(m)
             with s.db(True) as c:
                 c.execute(

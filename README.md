@@ -44,6 +44,19 @@ cd vipa
 4. Send **VIPA ping** from Text on the phone. Expect **VIPA pong**. The separate `./vipa ping` command tests the server and Dot without using the handset keyboard.
 5. Optionally run `./vipa options` privately on the Mac to enable voice or calendars. Use [INSTALL.md](INSTALL.md) for daily routines and reminders.
 
+### Fast replies
+
+The Mac can answer a few exact read-only questions directly, including
+“Today's meals”, “What's on my calendar today?” and “Next appointment”.
+It uses logged meals or fresh timed calendar entries. It can also answer
+“How many open Google Tasks do I have?” when the configured reader is ready.
+Japanese equivalents work too. Ambiguous requests and edits still go to Dot.
+`VIPA ping` always tests the full agent path.
+
+On Dot requests, the inbox receives the full VIPA rules with the event.
+Only the VIPA inbox needs the updated [task instructions](server/DOT.md).
+Regular Dot conversations and shared memory stay separate.
+
 ### Notifications and battery life
 
 Opening VIPA syncs immediately. When you leave the app it checks for missed
@@ -62,7 +75,7 @@ reach the Mac.
 
 ### What leaves the phone
 
-The app connects over HTTPS through ngrok to a single-owner Mac service. The Mac stores records in SQLite under `~/.vipa`. Dot receives the current message and up to six recent messages. Voice sends recordings to Groq for transcription. The plugin can read body records, routines and configured calendar and task data. Review [privacy and access](INSTALL.md#privacy-and-access) before connecting.
+The app connects over HTTPS through ngrok to a single-owner Mac service. The Mac stores records in SQLite under `~/.vipa`. A lookup answered on the Mac does not start a Dot run. Later Dot turns can include it in the six most recent messages. The event also carries the VIPA policy. Voice sends recordings to Groq for transcription. The plugin can read body records, routines and configured calendar and task data. Review [privacy and access](INSTALL.md#privacy-and-access) before connecting.
 
 ### Phone controls
 

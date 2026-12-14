@@ -89,6 +89,7 @@ def init():
         insert or ignore into state values('epoch','1');
         create table if not exists messages(seq integer primary key autoincrement,key text unique,epoch integer,role text,text text,ts integer,stage text default 'done',tries integer default 0,wake real default 0);
         create table if not exists policy_reads(token text primary key, revision text, started real, expires real);
+        create table if not exists event_policy(token text primary key, revision text, receipt text, expires real);
         create table if not exists operations(key text primary key,hash text,result text);
         create table if not exists notices(token text primary key, created real not null);
         create index if not exists messages_pending on messages(epoch,stage,seq);

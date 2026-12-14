@@ -16,6 +16,7 @@ import httpx
 import ical
 import store as s
 import sync
+import quick
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
@@ -207,8 +208,23 @@ def submit(req, text):
     if not re.fullmatch("[a-z0-9-]{16,64}", key) or not 0 < len(text.strip()) <= 8000:
         raise HTTPException(400)
     with s.db(True) as c:
+        cfg = s.conf()
+        answer = None
+        if (
+            cfg.get("quick_reads", True)
+            and not c.execute("select 1 from messages where key=?", (key,)).fetchone()
+        ):
+            try:
+                answer = quick.answer(c, text)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                # An optional cache failure must never drop a phone message.
+                pass
         try:
-            seq = s.post(c, key, "user", text.strip(), s.conf()["route"])
+            seq = s.post(
+                c, key, "user", text.strip(), "done" if answer else cfg["route"]
+            )
+            if answer:
+                s.post(c, "reply:" + key, "assistant", answer)
         except ValueError:
             raise HTTPException(409)
     return dict(ok=True, seq=seq)

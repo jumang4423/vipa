@@ -1,5 +1,6 @@
 """Read Google Tasks using the owner's already connected Playwright extension."""
 
+from concurrent.futures import Future
 import json
 import os
 import re
@@ -81,3 +82,19 @@ def snapshot():
         _cache = (key, result)
         _until = time.monotonic() + ttl
         return result
+
+
+def prefetch():
+    """Overlap an explicit Tasks read with Dot startup, sharing the normal cache."""
+    if not s.conf().get("tasks_account"):
+        return None
+    result = Future()
+
+    def run():
+        try:
+            result.set_result(snapshot())
+        except Exception:
+            result.set_result(None)
+
+    threading.Thread(target=run, daemon=True, name="vipa-task-read").start()
+    return result

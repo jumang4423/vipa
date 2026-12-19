@@ -57,7 +57,7 @@ Usage: ./vipa COMMAND
   cloud --help                   Cloud setup, migration and administration
   mac COMMAND                    Use the Mac backend explicitly
   doctor | setup [HTTPS_ORIGIN] | options | restart
-  check | approve | pair [APK] | ping | reviews [--enable|--disable]
+  check | approve | pair [APK] | ping | reviews --help
   photo FILE [caption] | export-photo ID FILE
 After cloud pairing, shared commands use the cloud backend.
 HELP

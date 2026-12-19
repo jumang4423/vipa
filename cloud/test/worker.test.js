@@ -251,6 +251,7 @@ test(
     const api = client(mf);
     const { json, owner, phone } = api;
     await json('/owner/export', { token: phoneKey, body: '{}', status: 401 });
+    await json('/owner/routine', { token: phoneKey, body: '{}', status: 401 });
     await json('/api/health', { token: ownerKey, status: 401 });
     await json('/mcp', { token: phoneKey, body: '{}', status: 401 });
     await json('/owner/status', {
@@ -281,12 +282,23 @@ test(
     assert.equal((await owner('import', data)).installed, true);
     assert.deepEqual(await owner('export'), snapshot);
     await owner('import', data, 409);
+    const draft = await owner('routine');
+    await owner('routine', JSON.stringify(draft), 409);
     await owner('start', '{}', 409);
     await phone('in', '{}', 'inactive-request', 503);
 
     const { rpc, tool, call } = await connect(api);
     assert.equal((await rpc('initialize')).serverInfo.name, 'VIPA');
     const prior = await owner('reviews', '{}');
+    await owner('reviews', '{"links":{"morning":"a"}}');
+    assert.deepEqual((await call('schedule')).task_ids, { morning: 'a' });
+    await owner('reviews', '{"links":{"meal_check":"b","evening":"e"}}');
+    for (const links of [null, [], {}, { other: 'X' }, { morning: 'b' }, { evening: 'a b' }]) {
+      await owner('reviews', JSON.stringify({ links, enabled: true }), 400);
+    }
+    await owner('reviews', '{"links":{"morning":"x"},"ids":["M","L","D","E"]}', 400);
+    assert.deepEqual((await call('schedule')).task_ids, { morning: 'a', meal_check: 'b', evening: 'e' });
+    assert.deepEqual(await owner('reviews', '{}'), prior);
     await owner('reviews', '{"ids":["a","b","a","d"]}', 400);
     await owner('reviews', '{"enabled":0}', 400);
     const plan = await owner('reviews', '{"ids":["M","L","D","E"],"enabled":true}');
@@ -311,6 +323,35 @@ test(
     const idle = await phone('wait?since=0&timeout=0&plan=' + thread.revision);
     assert.equal(idle.next_sync_at - idle.server_ms, 600000);
     assert.equal(idle.plan, undefined);
+    // The editable daily plan excludes the newly fetched calendar.
+    assert.deepEqual(await owner('routine'), draft);
+    const item = { at: '07:10', title: '朝食', note: '朝の予定' };
+    const hours = [
+      ['21:00', '07:00'],
+      ['07:10', '08:00'],
+    ];
+    for (const invalid of [
+      { quiet_hours: [['07:00', '07:00']] },
+      { quiet_hours: [['07:00', '24:00']] },
+      { quiet_hours: ['07:00'] },
+      { items: [{ ...item, cal: true }] },
+      { items: [{ ...item, at: '07:65' }] },
+      { items: [{ ...item, title: ' ' }] },
+      { calendar: {} },
+    ]) {
+      await owner('routine', JSON.stringify({ ...draft, ...invalid }), 400);
+    }
+    assert.deepEqual(await owner('routine'), draft);
+    const edited = { ...draft, items: [item], quiet_hours: hours };
+    assert.deepEqual(await owner('routine', JSON.stringify(edited)), { items: 1, quiet_hours: 2 });
+    await owner('routine', JSON.stringify(draft), 409);
+    assert.deepEqual((await call('schedule')).quiet_hours, hours);
+    const updated = await phone('thread?plan=' + thread.revision);
+    assert.ok(Object.values(updated.plan.days).every((d) => d.items.some((i) => i.title === item.title)));
+    assert.ok(Object.values(updated.plan.days).some((d) => d.items.some((i) => i.cal)));
+    const fresh = await owner('routine');
+    assert.deepEqual(fresh.items, [item]);
+    await owner('routine', JSON.stringify({ ...draft, revision: fresh.revision }));
     const timing = {
       complete: true,
       observed_at: new Date().toISOString(),

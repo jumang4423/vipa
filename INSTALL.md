@@ -9,6 +9,9 @@ Use this guide for a person or a Dot helping them. The default setup is one logg
 
 ## Instructions for a setup agent
 
+Start with [the conversation guide](SETUP.md) if the owner hasn't chosen a
+backend yet. Use these steps when they choose to host VIPA on their Mac.
+
 Work on the owner's Mac in a persistent checkout. A cloud workspace cannot see the USB handset or run the owner's login services. If you cannot access their Mac, give the owner one local step at a time and continue the cloud steps yourself where possible. Do not claim access to a device you have not checked.
 
 1. Inspect the checkout, then run `./vipa doctor`. Use the existing checkout and settings if present. Check for an existing VIPA plugin and Scheduled task before creating either.

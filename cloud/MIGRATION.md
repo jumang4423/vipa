@@ -3,7 +3,8 @@
 Use the owner's Mac for setup, backups and USB pairing. After cutover the
 phone connects directly to Cloudflare. Read [what moves and the Free limits](README.md)
 first. The cloud route requires a Dot with custom MCP, OAuth and event tasks.
-Keep one active backend and one monitoring inbox.
+Keep one active backend and one monitoring inbox. For a guided setup,
+start with [the Dot conversation](../SETUP.md).
 
 ## 1. Prepare the checkout
 
@@ -29,7 +30,10 @@ on the next line, with no path or trailing slash.
 read -r origin
 ```
 
-**Existing installation** — Use its original `VIPA_HOME`. Run `./vipa check`
+**Already on Cloud** — Use [operations](#operations). If interrupted,
+inspect `./vipa cloud status` before resuming. Keep the original secrets.
+
+**Moving from Mac** — Use its original `VIPA_HOME`. Run `./vipa check`
 and `./vipa cloud backup`. Keep the printed private backup directory and
 the original login agents. Skip to [deployment](#2-deploy-an-inactive-worker).
 
@@ -86,12 +90,9 @@ writes also need the [private script](TASKS.md).
 
 ## 3. Freeze the Mac installation
 
-Skip this section for an empty install. If the four existing VIPA timers
-use custom times, check their stable IDs against `vipa_schedule` now.
-To link missing IDs, use
-`./vipa reviews --link MORNING_ID MEALS_ID DINNER_ID EVENING_ID` with the
-real IDs in that order on the Mac before import. The cloud service
-inherits those links.
+Skip this section for an empty install. Compare existing VIPA timers with
+`vipa_schedule` on the Mac. [Link any missing IDs](../server/DOT.md#scheduled-checks)
+before import. The cloud service inherits those links.
 
 Keep the phone online until all
 outgoing items and replies finish. Confirm `./vipa check` reports zero
@@ -164,8 +165,9 @@ size limit or overwrite an existing object.
    phone, then use Switch to check today's schedule and records. Test a
    background reply with the lid closed. Repeat the phone check away from
    the Mac's network. The command-line probe alone cannot prove phone delivery.
-5. Rebind the original VIPA timers to the cloud plugin, keeping their IDs,
-   times and enabled states. Verify the live list and
+5. For a new installation, [create and link the selected checks](../server/DOT.md#scheduled-checks)
+   only if requested. For a migration, rebind the original VIPA timers to the
+   cloud plugin, keeping their IDs, times and enabled states. Verify the live list and
    [sync the complete timing snapshot](../server/DOT.md#keep-the-phones-wake-times-in-sync).
    Check `vipa_schedule` for review settings, task IDs and quiet hours.
    Do not add Dot timers for private reviews.
@@ -175,20 +177,43 @@ size limit or overwrite an existing object.
 Use `./vipa cloud --help` for available commands. After cloud pairing, `./vipa check`, `pair`, `ping`, `approve`, `reviews`,
 `photo` and `export-photo` target Cloudflare. Run `./vipa mac COMMAND`
 to explicitly target the original service. The marker is local to this
-installation. To update Worker secrets, edit the private JSON file and
-redeploy with the same secrets-file command.
+installation. To add voice or calendars, edit only the selected fields in
+the existing private `cloud/secrets.json` under `VIPA_HOME`. See
+[field formats](README.md#data-and-external-services). Use the same account,
+rebuild with `(cd cloud && npm ci && npm test)` and redeploy with the same
+secrets-file command. Run `./vipa cloud refresh` for calendars and check status.
+Do not reinitialize, migrate or re-pair for a settings change.
 
 | Command after `./vipa cloud` | Purpose |
 | --- | --- |
 | `pair [APK]` | Pair with the bundled APK or the given path to a locally signed build. |
 | `status` | Check activity, subscription expiry, pending work, feed timestamps and storage. |
 | `refresh` | Refresh configured calendars. Reopen the phone to sync alerts. |
+| `routine [--apply FILE]` | Read or change the daily routine and quiet hours. |
 | `backup` | Save a checked backup of the Mac source. |
 | `export` | Save the cloud application snapshot to a new private `cloud/export-*.json` under `VIPA_HOME`. |
 | `stop` | Suspend delivery and ordinary writes once replies finish. Reads and stored data remain available. |
 | `resume` | Restart a stopped cloud service with a live subscription. This skips the original Mac comparison. |
 | `photo FILE [caption]` | Queue a compressed image for the phone. |
 | `export-photo ID FILE` | Save a current-thread JPEG to a new file. |
+
+### Change the routine or quiet hours
+
+After activation the Mac's original `data/schedule.json` is a frozen copy.
+Use `./vipa cloud routine` to save the current editable settings in a new
+private file under `$VIPA_HOME/cloud`. This excludes calendar events.
+Keep the original for reference. Edit a copy, preserving `revision` and
+any entries the owner didn't ask to change.
+
+- Use `items` for daily entries such as `{"at":"08:30","title":"Breakfast"}`.
+  An optional `note` appears under the title. Entries don't trigger alarms.
+- Use `quiet_hours` for pairs of Japan times such as `[["21:00","07:00"]]`.
+  Intervals include the start and exclude the end. Use `[]` to clear them.
+
+Run `./vipa cloud routine --apply FILE` with the edited path. If the service
+reports HTTP 409, check activation and fetch a fresh copy before reconciling
+changes. Verify `vipa_schedule` and `vipa_routine(include_tasks=false)`, then
+reopen the phone to refresh its cached plan and calendar alerts.
 
 ## Return to the previous Mac service
 

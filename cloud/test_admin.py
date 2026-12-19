@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -91,6 +92,64 @@ def test_cloud_pair_passes_only_phone_credentials_and_cleans_up(
     assert len(calls) == 1 and not calls[0].exists()
     assert admin.read(home / "settings.json")["phone"] == "old-mac-token"
     assert (admin.CLOUD / "paired").is_file()
+
+
+def test_review_command_sends_only_requested_links(home, monkeypatch):
+    calls = []
+
+    def owner(self, cmd, payload):
+        calls.append((cmd, json.loads(payload)))
+
+    monkeypatch.setattr(admin.Admin, "__init__", lambda self, local: None)
+    monkeypatch.setattr(admin.Admin, "owner", owner)
+    monkeypatch.setattr(os, "umask", lambda value: None)
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    args = ["admin", "reviews", "--link-check", "morning", "M", "--link-check"]
+    monkeypatch.setattr(sys, "argv", args + ["meal_check", "L"])
+    admin.main()
+    for invalid in [["morning", "X"], ["meal_check", "M"], ["invalid", "X"]]:
+        monkeypatch.setattr(sys, "argv", args + invalid)
+        with pytest.raises(SystemExit):
+            admin.main()
+    assert calls == [("reviews", {"links": {"morning": "M", "meal_check": "L"}})]
+
+
+def test_cloud_routine_is_private_and_never_sends_unrelated_files(
+    home, monkeypatch, capsys
+):
+    calls = []
+    draft = {
+        "revision": "v1",
+        "items": [{"at": "08:00", "title": "Private"}],
+        "quiet_hours": [],
+    }
+
+    def owner(self, cmd, payload):
+        assert cmd == "routine"
+        calls.append(json.loads(payload))
+        return draft if not calls[-1] else {"items": 1, "quiet_hours": 1}
+
+    monkeypatch.setattr(admin.Admin, "__init__", lambda self, local: None)
+    monkeypatch.setattr(admin.Admin, "owner", owner)
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    monkeypatch.setattr(sys, "argv", ["admin", "routine"])
+    previous = os.umask(0o077)
+    try:
+        admin.main()
+        (file,) = admin.CLOUD.glob("routine-*.json")
+        assert file.stat().st_mode & 0o077 == 0
+        assert admin.read(file) == draft
+        edited = {**draft, "quiet_hours": [["22:00", "08:00"]]}
+        file.write_bytes(admin.encode(edited))
+        sys.argv.extend(["--apply", str(file)])
+        admin.main()
+        sys.argv[-1] = str(home / "settings.json")
+        with pytest.raises(SystemExit, match="copy"):
+            admin.main()
+    finally:
+        os.umask(previous)
+    assert calls == [{}, edited]
+    assert "Private" not in capsys.readouterr().out
 
 
 def test_source_upgrade_uses_cloud_after_pairing(home):

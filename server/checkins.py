@@ -12,13 +12,8 @@ import policy
 import reviews
 import store as s
 import sync
+from review_cli import CHECKS, add_options, linked_ids
 
-CHECKS = {
-    "morning": "07:00",
-    "meal_check": "14:00",
-    "nutrition": "18:00",
-    "evening": "19:00",
-}
 REVIEWS = {"daily": "21:00", "weekly": "17:00", "monthly": "17:00"}
 Period = Literal["daily", "weekly", "monthly"]
 CLOCK = r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"
@@ -209,59 +204,92 @@ def compose(c, reason, text, now):
     return "\n".join(questions)
 
 
-def in_window(c, reason, now, *, run=None):
+def scheduled(c, reason, now):
     clock = CHECKS[reason]
     task_id = state(c, "check_ids", {}).get(reason)
-    snapshot = sync.load()
-    if (
-        task_id
-        and snapshot
-        and -60 <= (now - snapshot.observed_at).total_seconds() < 7 * 86400
-    ):
+    snapshot = sync.load() if task_id else None
+    if snapshot and -60 <= (now - snapshot.observed_at).total_seconds() < 7 * 86400:
         task = next((t for t in snapshot.tasks if t.id == task_id), None)
         if not task or (task.weekdays and now.isoweekday() not in task.weekdays):
-            return False
+            return None, task_id
         if task.next_run_at:
-            due = task.next_run_at.astimezone(s.TZ)
-        else:
-            due = dt.datetime.combine(
-                now.date(), dt.time.fromisoformat(task.time), s.TZ
-            )
-    else:
-        due = dt.datetime.combine(now.date(), dt.time.fromisoformat(clock), s.TZ)
-    return (
-        dt.timedelta()
-        <= (run or now) - due
-        < dt.timedelta(minutes=15 if reason == "morning" else 30)
-    )
+            return task.next_run_at.astimezone(s.TZ), task_id
+        clock = task.time
+    return dt.datetime.combine(now.date(), dt.time.fromisoformat(clock), s.TZ), task_id
+
+
+def window(reason):
+    return dt.timedelta(minutes=15 if reason == "morning" else 30)
 
 
 def deliver(c, request, key, token):
     now = s.now()
-    if request.request_id != f"vipa:{now.date()}:{request.reason}" or not in_window(
-        c, request.reason, now
-    ):
+    reason = request.reason
+    due, task_id = scheduled(c, reason, now)
+    if request.request_id != f"vipa:{now.date()}:{reason}" or due is None:
         return "silent"
+    if now - due >= window(reason):
+        return "silent"
+    item = {
+        "key": key,
+        "text": request.text,
+        "at": max(now, due).isoformat(),
+        "epoch": s.epoch(c),
+        "task_id": task_id,
+    }
+    if now < due:
+        if due.date() != now.date() or due - now > dt.timedelta(minutes=10):
+            return "silent"
+        # Scheduled can run ahead of the agreed time. Reserve the ID now
+        # and evaluate quiet hours and the latest records only at delivery.
+        early = state(c, "early_checks", {})
+        early[reason] = item
+        save(c, "early_checks", early)
+        result = "deferred"
+    else:
+        result = release(c, reason, item, now)
+    if result != "silent":
+        c.execute("insert into notices values(?,?)", (token, now.timestamp()))
+    return result
+
+
+def release(c, reason, item, now):
     routine = s.schedule(str(now.date()), [])
     if routine.get("routine_status") or s.pending(c):
         return "silent"
-    if s.quiet(now, routine):
-        if request.reason != "morning":
+    if s.quiet(now, routine) or s.quiet(dt.datetime.fromisoformat(item["at"]), routine):
+        if reason != "morning":
             return "silent"
-        save(
-            c,
-            "morning_pending",
-            dict(key=key, text=request.text, at=now.isoformat(), epoch=s.epoch(c)),
-        )
-        result = "deferred"
-    else:
-        text = compose(c, request.reason, request.text, now)
-        if not text:
-            return "silent"
-        s.post(c, key, "assistant", text[:180])
-        result = "queued"
-    c.execute("insert into notices values(?,?)", (token, now.timestamp()))
-    return result
+        save(c, "morning_pending", item)
+        return "deferred"
+    text = compose(c, reason, item["text"], now)
+    if not text:
+        return "silent"
+    s.post(c, item["key"], "assistant", text[:180])
+    return "queued"
+
+
+def reconcile_early(c, now, *, release_due):
+    early = state(c, "early_checks", {})
+    waiting = {}
+    for reason, item in early.items():
+        start = dt.datetime.fromisoformat(item["at"])
+        if item["epoch"] != s.epoch(c) or item["key"] != f"daily:{now.date()}:{reason}":
+            continue
+        due, task_id = scheduled(c, reason, now)
+        if item["task_id"] != task_id or due != start:
+            # A replacement run can use today's ID only if still unsent.
+            token = s.digest(f"vipa:{now.date()}:{reason}")
+            c.execute("delete from notices where token=?", (token,))
+        elif not release_due or now < start:
+            waiting[reason] = item
+        elif now - start < window(reason):
+            release(c, reason, item, now)
+    if early != waiting:
+        if waiting:
+            save(c, "early_checks", waiting)
+        else:
+            c.execute("delete from state where k='early_checks'")
 
 
 def resume(c, now):
@@ -269,11 +297,14 @@ def resume(c, now):
     if not item:
         return
     start = dt.datetime.fromisoformat(item["at"])
+    due, task_id = scheduled(c, "morning", now)
     if (
         item["epoch"] == s.epoch(c)
+        and item.get("task_id", task_id) == task_id
         and start.date() == now.date()
         and start <= now < start + dt.timedelta(hours=2)
-        and in_window(c, "morning", now, run=start)
+        and due is not None
+        and dt.timedelta() <= start - due < window("morning")
     ):
         routine = s.schedule(str(now.date()), [])
         if routine.get("routine_status") or s.quiet(now, routine) or s.pending(c):
@@ -288,6 +319,7 @@ def tick():
     now = s.now()
     day = str(now.date())
     with s.db(True) as c:
+        reconcile_early(c, now, release_due=True)
         resume(c, now)
         for period, job in plan(c)["jobs"].items():
             if (
@@ -323,22 +355,13 @@ def setup():
     parser = argparse.ArgumentParser(
         description="Local reviews and delivery gates only. No cloud task edits."
     )
-    parser.add_argument("--enable", action="store_true")
-    parser.add_argument("--disable", action="store_true")
-    parser.add_argument(
-        "--link", nargs=4, metavar=("MORNING", "MEALS", "DINNER", "EVENING")
-    )
+    add_options(parser)
     args = parser.parse_args()
-    if args.enable and args.disable:
-        parser.error("Choose one")
     s.init()
     with s.db(True) as c:
-        if args.link:
-            if len(set(args.link)) != 4 or not all(
-                re.fullmatch(r"[a-zA-Z0-9_.:-]{1,100}", key) for key in args.link
-            ):
-                parser.error("Need four different Scheduled IDs")
-            save(c, "check_ids", dict(zip(CHECKS, args.link)))
+        if args.link or args.link_check:
+            ids = linked_ids(args, state(c, "check_ids", {}))
+            save(c, "check_ids", ids)
         current = plan(c)
         if args.enable or args.disable:
             for job in current["jobs"].values():

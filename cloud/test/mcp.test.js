@@ -4,6 +4,8 @@ import { randomBytes } from 'node:crypto';
 import jpeg from 'jpeg-js';
 import { database } from './helper.js';
 import { callTool, mcp } from '../src/mcp.js';
+import { dueJobs } from '../src/jobs.js';
+import { restore, snapshot } from '../src/owner.js';
 import { phone, submit } from '../src/phone.js';
 import { envelope } from '../src/policy.js';
 import { day, digest, iso, now, shift } from '../src/util.js';
@@ -24,8 +26,8 @@ const change = {
   evidence: 'updated appointment',
 };
 
-function setup(t) {
-  t.mock.method(Date, 'now', () => Date.parse('2026-12-19T12:00:00+09:00'));
+function setup(t, clock = () => Date.parse('2026-12-19T12:00:00+09:00')) {
+  t.mock.method(Date, 'now', clock);
   const db = database();
   db.set('active', true);
   db.run('insert into oauth values(?,?,?)', 'access:' + digest(access), '"owner"', now() / 1000 + 3600);
@@ -282,6 +284,43 @@ test('routine, schedule sync, reviews and proactive notices retain distinct perm
   assert.equal(await call('notify', notice), 'queued');
   assert.match(await call('notify', notice), /^duplicate/);
   assert.equal(db.one('select count(*) n from messages').n, 1);
+});
+
+test('06:58 MCP check survives transfer and reaches the phone once after quiet hours', async (t) => {
+  const due = Date.parse('2026-12-19T07:00:00+09:00');
+  let at = due - 120000;
+  const { db, read, call } = setup(t, () => at);
+  db.set('routine', { items: [], quiet_hours: [['21:00', '07:00']] });
+  db.set('check_ids', { morning: 'wake' });
+  await call('sync_schedule', { complete: true, observed_at: iso(), tasks: [{ id: 'wake', time: '07:00' }] });
+  const notice = {
+    request_id: 'vipa:' + day() + ':morning',
+    reason: 'morning',
+    text: '晴れ',
+    evidence: 'test',
+  };
+  await assert.rejects(call('notify', notice));
+  await read(notice.request_id);
+  assert.equal(await call('notify', notice), 'deferred');
+  assert.match(await call('notify', notice), /^duplicate/);
+  const target = database();
+  restore(target, snapshot(db));
+  const inbox = async () => {
+    const url = env.ORIGIN + '/api/wait?since=0&timeout=0';
+    return (await (await phone(target, env, new Request(url))).json()).messages;
+  };
+  at = due - 1;
+  dueJobs(target);
+  assert.deepEqual(await inbox(), []);
+  at = due;
+  dueJobs(target);
+  at += 180000;
+  dueJobs(target);
+  const messages = await inbox();
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].ts, due);
+  assert.match(messages[0].text, /晴れ/);
+  assert.ok(!messages[0].quiet);
 });
 
 function photo() {

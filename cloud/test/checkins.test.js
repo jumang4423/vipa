@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { database } from './helper.js';
 import { day, iso, shift } from '../src/util.js';
 import { configure, notify, schedule, tick } from '../src/checkins.js';
+import { clearThread } from '../src/messages.js';
 import { save } from '../src/sync.js';
 
 function setup(t, time = '07:00', quiet_hours = []) {
@@ -32,6 +33,101 @@ function setup(t, time = '07:00', quiet_hours = []) {
   };
   return { db, send, setTime, messages, log };
 }
+
+test('early checks wait for the scheduled minute and use the latest records exactly once', (t) => {
+  const { db, send, setTime, messages, log } = setup(t, '06:49', [['21:00', '07:00']]);
+  assert.equal(send('morning', '早すぎる'), 'silent');
+  setTime('06:50');
+  assert.equal(send('morning', '晴れ'), 'deferred');
+  assert.match(send('morning', '再送'), /^duplicate/);
+  setTime('06:59');
+  tick(db);
+  assert.deepEqual(messages(), []);
+  log('sleep', { duration_hours: 7 });
+  setTime('07:00');
+  tick(db);
+  tick(db);
+  assert.deepEqual(messages(), [{ key: 'daily:' + day() + ':morning', text: '晴れ' }]);
+
+  setTime('13:58');
+  assert.equal(send('meal_check', '朝食と昼食'), 'deferred');
+  log('meal', { type: 'breakfast' });
+  tick(db);
+  assert.equal(messages().length, 1);
+  setTime('14:00');
+  tick(db);
+  assert.match(send('meal_check', '昼食'), /^duplicate/);
+  assert.equal(messages()[1].text, '昼食は何を食べましたか？');
+});
+
+test('early morning starts its quiet-hours allowance at the scheduled time', (t) => {
+  const { db, send, setTime, messages } = setup(t, '06:50', [['07:00', '08:59']]);
+  assert.equal(send('morning', '晴れ'), 'deferred');
+  setTime('07:00');
+  tick(db);
+  assert.deepEqual(messages(), []);
+  setTime('08:59');
+  tick(db);
+  assert.equal(messages().length, 1);
+});
+
+for (const change of ['unchanged', 'paused', 'moved', 'expired', 'cleared', 'quiet', 'late']) {
+  test('early custom check at delivery time, ' + change, (t) => {
+    const { db, send, setTime, messages } = setup(t);
+    db.set('check_ids', { meal_check: 'meal' });
+    const sync = (time) =>
+      save(db, { observed_at: iso(), complete: true, tasks: time ? [{ id: 'meal', time }] : [] });
+    if (change === 'expired') setTime('13:00', shift(day(), -7));
+    sync('13:00');
+    setTime('12:58');
+    assert.equal(send('meal_check', '朝食'), 'deferred');
+    setTime('12:59');
+    if (change === 'unchanged') sync('13:00');
+    if (change === 'paused') sync(null);
+    if (change === 'moved') sync('12:59');
+    if (change === 'cleared') clearThread(db);
+    if (change === 'quiet') db.set('routine', { items: [], quiet_hours: [['13:00', '13:01']] });
+    setTime(change === 'late' ? '13:30' : '13:00');
+    tick(db);
+    assert.equal(messages().length, change === 'unchanged' ? 1 : 0);
+    setTime(change === 'late' ? '13:31' : '13:02');
+    tick(db);
+    assert.equal(messages().length, change === 'unchanged' ? 1 : 0);
+  });
+}
+
+test('rescheduling frees only the unsent reservation, including before the next tick', (t) => {
+  const { db, send, setTime, messages } = setup(t, '06:55');
+  db.set('check_ids', { morning: 'wake' });
+  const move = (time) => save(db, { complete: true, observed_at: iso(), tasks: [{ id: 'wake', time }] });
+  move('07:00');
+  assert.equal(send('morning', '古い'), 'deferred');
+  setTime('06:56');
+  move('06:59');
+  assert.equal(send('morning', '新しい'), 'deferred');
+  setTime('06:59');
+  tick(db);
+  move('08:00');
+  setTime('08:00');
+  assert.match(send('morning', '再送'), /^duplicate/);
+  assert.deepEqual(
+    messages().map((m) => m.text),
+    ['新しい\n昨夜はどのくらい眠れましたか？'],
+  );
+});
+
+test('early checks cannot reach into tomorrow or extend the morning deadline', (t) => {
+  const { db, send, setTime, messages } = setup(t, '06:59');
+  assert.equal(send('morning', '晴れ'), 'deferred');
+  setTime('07:15');
+  tick(db);
+  assert.deepEqual(messages(), []);
+  setTime('23:59');
+  db.set('check_ids', { evening: 'evening' });
+  const tasks = [{ id: 'evening', next_run_at: '2026-11-02T00:02:00+09:00' }];
+  save(db, { observed_at: iso(), complete: true, tasks });
+  assert.equal(send('evening', '気分は？'), 'silent');
+});
 
 test('morning check filters supplied questions and rechecks after quiet hours', (t) => {
   const { db, send, setTime, messages, log } = setup(t, '07:00', [['06:45', '08:30']]);

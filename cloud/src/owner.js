@@ -1,11 +1,11 @@
 import transfer from './transfer.json' with { type: 'json' };
 import { writable } from './task-actions.js';
-import { check, digest, now, uid } from './util.js';
+import { check, digest, dump, now, uid } from './util.js';
 import { approveTasks, readTasks } from './tasks-sync.js';
 import { approve } from './auth.js';
 import { hasPending, getPhoto } from './messages.js';
 import { schedule } from './checkins.js';
-import { DAILY } from './sync.js';
+import { DAILY, TIME } from './sync.js';
 import { refresh } from './jobs.js';
 import { compact } from './media.js';
 
@@ -97,23 +97,69 @@ export function status(db, env) {
   };
 }
 
+// Edit the stored routine only. A phone plan also contains private calendar
+// events, which must never become permanent daily entries.
+function routine(db, origin, args) {
+  const current = db.get('routine');
+  check(db.get('installed') && Array.isArray(current?.items), 409);
+  const revision = digest(dump([origin, current]));
+  check(args && typeof args === 'object' && !Array.isArray(args));
+  if (!Object.keys(args).length) {
+    return { revision, items: current.items, quiet_hours: current.quiet_hours ?? [] };
+  }
+  check(db.get('active') && args.revision === revision, 409);
+  const { items, quiet_hours } = args;
+  const time = (s) => typeof s === 'string' && TIME.test(s);
+  check(Object.keys(args).every((k) => ['revision', 'items', 'quiet_hours'].includes(k)));
+  check(
+    Array.isArray(quiet_hours) &&
+      quiet_hours.every((p) => Array.isArray(p) && p.length === 2 && p.every(time) && p[0] !== p[1]),
+  );
+  check(
+    Array.isArray(items) &&
+      items.every(
+        (item) =>
+          time(item?.at) &&
+          typeof item.title === 'string' &&
+          item.title.trim() &&
+          !item.cal &&
+          (item.note == null || typeof item.note === 'string'),
+      ),
+  );
+  db.set('routine', { ...current, items, quiet_hours });
+  return { items: items.length, quiet_hours: quiet_hours.length };
+}
+
 export async function owner(db, env, request) {
   const path = new URL(request.url).pathname;
   check(request.method === 'POST', 405);
   switch (path) {
+    case '/owner/routine': {
+      const args = await request.json();
+      return Response.json(db.transaction(() => routine(db, env.ORIGIN, args)));
+    }
     case '/owner/reviews': {
       const args = await request.json();
       return db.transaction(() => {
-        check(args && Object.keys(args).every((k) => ['ids', 'enabled'].includes(k)));
+        check(args && typeof args === 'object' && !Array.isArray(args));
+        check(Object.keys(args).every((k) => ['ids', 'links', 'enabled'].includes(k)));
         const reviews = schedule(db).local_reviews;
-        if ('ids' in args) {
+        if ('ids' in args || 'links' in args) {
+          let links;
+          if ('ids' in args) {
+            check(!('links' in args) && Array.isArray(args.ids) && args.ids.length === DAILY.length);
+            links = Object.fromEntries(DAILY.map((key, i) => [key, args.ids[i]]));
+          } else {
+            check(args.links && typeof args.links === 'object' && Object.keys(args.links).length);
+            check(Object.keys(args.links).every((key) => DAILY.includes(key)));
+            links = { ...db.get('check_ids', {}), ...args.links };
+          }
+          const ids = Object.values(links);
           check(
-            Array.isArray(args.ids) &&
-              args.ids.length === DAILY.length &&
-              new Set(args.ids).size === DAILY.length &&
-              args.ids.every((id) => typeof id === 'string' && /^[a-zA-Z0-9_.:-]{1,100}$/.test(id)),
+            new Set(ids).size === ids.length &&
+              ids.every((id) => typeof id === 'string' && /^[a-zA-Z0-9_.:-]{1,100}$/.test(id)),
           );
-          db.set('check_ids', Object.fromEntries(DAILY.map((key, i) => [key, args.ids[i]])));
+          db.set('check_ids', links);
         }
         if ('enabled' in args) {
           check(typeof args.enabled === 'boolean');

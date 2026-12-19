@@ -110,6 +110,8 @@ def missing(c):
 def notify(c, p):
     if p.request_id.startswith(("chat:", "schedule:")):
         raise ValueError("A diary or review settings request cannot send a notice")
+    if p.reason in sync.DAILY:
+        checkins.reconcile_early(c, s.now(), release_due=False)
     # Idempotence is independent of the wording, the chat epoch and midnight.
     token = s.digest(p.request_id)
     if c.execute("select 1 from notices where token=?", (token,)).fetchone():

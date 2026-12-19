@@ -4,6 +4,26 @@
 
 Use the KYF39's microphone or keypad to ask your Dot about a commitment, check today's schedule or log a meal. VIPA keeps answers short and leaves trivia and competition to regular Dots. These rules apply only to requests from VIPA.
 
+## Set up with a Dot
+
+[Open Dots](https://chatgpt.com/dots) and send this in your language.
+
+```text
+Help me set up https://github.com/jumang4423/vipa. Follow SETUP.md and ask me how I want to use it.
+```
+
+Your Dot will explain what you can do, help you choose where records live,
+and set up the features you want. For example, “I want to leave my Mac at
+home, add tasks by voice and hear about my day at eight. Keep breakfast quiet.”
+You can start with text alone and come back to the same conversation later.
+
+You'll need a Mac for setup, a KYF39 and a USB data cable. You handle sign-ins
+and permissions. If your Dot can't operate the Mac, it can guide you through
+the local steps. Keep keys, private calendar links and codes out of chat.
+
+**For the Dot** — Start with [the conversation guide](SETUP.md) for a new
+installation, a migration or a change to an existing setup.
+
 ## Choose where VIPA runs
 
 - **[VIPA Cloud](cloud/README.md)** keeps the phone working when the Mac sleeps.
@@ -33,24 +53,6 @@ VIPA keeps the original words and distinguishes estimates from reported
 values. Use Switch twice to read the day or ask Dot for a private comparison.
 [Observation setup and analysis](server/OBSERVATIONS.md) covers timing, quiet
 hours, edits, data protection and rollback.
-
-## Set up the Mac service with a Dot
-
-[Open Dots](https://chatgpt.com/dots) and paste this request. Start with text messages. You can add voice, calendars and scheduled check-ins later.
-
-```text
-Set up https://github.com/jumang4423/vipa on my Mac and the KYF39 connected over USB.
-Read README.md and INSTALL.md. Preserve existing settings and records.
-Complete the steps you can perform locally. Keep secrets out of chat.
-Guide me through sign-in, approvals and any steps that require the handset.
-Ensure there is exactly one VIPA inbox task as described in server/DOT.md.
-Verify that sending VIPA ping from the phone returns VIPA pong on the phone.
-If you cannot access my Mac, walk me through the local commands one step at a time.
-```
-
-For manual setup, follow [the Mac installation guide](INSTALL.md). It covers
-ngrok, the local service, USB pairing and recovery. Cloud installations use
-[the separate cloud guide](cloud/MIGRATION.md).
 
 ## Everyday use
 

@@ -300,14 +300,24 @@ def arguments():
     )
     export.add_argument("photo_id")
     export.add_argument("file", type=Path)
-    review = commands.add_parser("reviews", help="Inspect or update review settings")
-    switch = review.add_mutually_exclusive_group()
-    switch.add_argument("--enable", action="store_true")
-    switch.add_argument("--disable", action="store_true")
-    review.add_argument(
-        "--link", nargs=4, metavar=("MORNING", "MEALS", "DINNER", "EVENING")
+    routine = commands.add_parser(
+        "routine", help="Save a private copy of the live daily plan and quiet hours"
     )
-    return parser.parse_args()
+    routine.add_argument(
+        "--apply",
+        type=Path,
+        metavar="FILE",
+        help="Apply an edited copy to the active worker",
+    )
+    review = commands.add_parser("reviews", help="Inspect or update review settings")
+    sys.path.insert(0, str(ROOT / "server"))
+    import review_cli
+
+    review_cli.add_options(review)
+    args = parser.parse_args()
+    if args.command == "reviews" and args.link_check:
+        args.link_check = review_cli.linked_ids(args, {})
+    return args
 
 
 def main():
@@ -326,6 +336,8 @@ def main():
             payload["enabled"] = opts.enable
         if opts.link:
             payload["ids"] = opts.link
+        if opts.link_check:
+            payload["links"] = opts.link_check
         require(not payload or not opts.local, "Local development has no live timers.")
         print(service.owner("reviews", encode(payload)))
     elif cmd == "check":
@@ -358,6 +370,20 @@ def main():
     elif cmd == "pair":
         require(not opts.local, "Use HTTPS on the phone.")
         service.pair(opts.apk)
+    elif cmd == "routine":
+        if opts.apply:
+            data = read(opts.apply)
+            require(
+                isinstance(data, dict)
+                and set(data) == {"revision", "items", "quiet_hours"},
+                "Use a copy saved by ./vipa cloud routine.",
+            )
+            print("Updated routine", service.owner(cmd, encode(data)))
+        else:
+            data = service.owner(cmd, b"{}")
+            path = CLOUD / f"routine-{time.time_ns()}.json"
+            save(path, json.dumps(data, ensure_ascii=False, indent=2).encode())
+            print("Saved private routine", path)
     elif cmd == "export":
         path = CLOUD / time.strftime("export-%Y%m%d-%H%M%S.json")
         save(path, encode(service.owner(cmd)))

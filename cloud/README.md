@@ -83,7 +83,7 @@ remain in memory for five minutes. Pass `include_tasks=false` to skip this read.
 Use the [Dot templates](../server/DOT.md) with the cloud plugin. VIPA Cloud
 takes over the Mac's delivery and review work. Verify saved tasks in Scheduled.
 
-- Keep one monitoring inbox for `vipa.message.received`. Bind the existing
+- Keep one monitoring inbox for `vipa.message.received`. Bind any chosen
   morning, meal, nutrition and evening checks to the same plugin. Defaults
   are 07:00, 14:00, 18:00 and 19:00 JST.
 - After edits and on timed runs, send the complete active VIPA timer list
@@ -91,6 +91,10 @@ takes over the Mac's delivery and review work. Verify saved tasks in Scheduled.
   wake times and delivery windows. It creates no timers.
 - The object runs enabled daily, weekly and monthly reviews. Inspect
   `vipa_schedule` before using `vipa_set_review`. Avoid duplicate Dot timers.
+- VIPA holds daily checks submitted up to ten minutes early on the same
+  Japan date. At delivery it rechecks the schedule, quiet hours and records.
+  [Edit the live routine](MIGRATION.md#change-the-routine-or-quiet-hours)
+  without redeploying.
 - Sync the phone after changes. It caches reminders and 30-minute calendar
   alerts for offline use. Quiet hours mute calendar alerts and leave explicit
   reminders enabled.

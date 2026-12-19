@@ -1,6 +1,7 @@
 import datetime as dt
 import json
 import sqlite3
+import sys
 from contextlib import closing
 
 import pytest
@@ -125,6 +126,155 @@ def test_stale_deferred_is_discarded(monkeypatch):
     assert not messages()
 
 
+def test_early_morning_waits_for_due_time_and_survives_restart(monkeypatch):
+    routine(["21:00", "07:00"])
+    clock(monkeypatch, "06:49")
+    assert send("morning", "晴れ") == "silent"
+    clock(monkeypatch, "06:50")
+    assert send("morning", "晴れ", "2026-10-31") == "silent"
+    assert send("morning", "晴れ") == "deferred"
+    s.init()
+    clock(monkeypatch, "06:59")
+    checkins.tick()
+    assert send("morning", "別の文").startswith("duplicate")
+    assert not messages()
+    log("sleep", "よく眠れた", quality="high")
+    clock(monkeypatch, "07:00")
+    checkins.tick()
+    checkins.tick()
+    assert [m["text"] for m in messages()] == ["晴れ"]
+    with s.db() as c:
+        assert not checkins.state(c, "early_checks")
+        assert c.execute("select count(*) from notices").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("end, count", [("08:59", 1), ("09:00", 0)])
+def test_early_morning_quiet_delay_starts_at_due_time(monkeypatch, end, count):
+    clock(monkeypatch, "06:58")
+    assert send("morning", "晴れ") == "deferred"
+    routine(["07:00", end])
+    clock(monkeypatch, "07:01")
+    checkins.tick()
+    assert not messages()
+    clock(monkeypatch, end)
+    checkins.tick()
+    assert len(messages()) == count
+
+
+def test_early_check_cannot_reserve_tomorrows_slot(monkeypatch):
+    clock(monkeypatch, "23:58")
+    with s.db(True) as c:
+        checkins.save(c, "check_ids", {"evening": "eve"})
+    call(
+        "sync_schedule",
+        complete=True,
+        observed_at=s.now().isoformat(),
+        tasks=[{"id": "eve", "next_run_at": "2026-11-02T00:02:00+09:00"}],
+    )
+    assert send("evening", checkins.MOOD) == "silent"
+    assert send("evening", checkins.MOOD, "2026-11-02") == "silent"
+    clock(monkeypatch, "00:02", "2026-11-02")
+    assert send("evening", checkins.MOOD) == "queued"
+
+
+def test_move_only_frees_an_unsent_reservation(monkeypatch):
+    def move(at):
+        with s.db(True) as c:
+            checkins.save(c, "check_ids", {"morning": "wake"})
+            sync.save(
+                sync.Snapshot(
+                    complete=True,
+                    observed_at=s.now(),
+                    tasks=[{"id": "wake", "time": at}],
+                )
+            )
+
+    clock(monkeypatch, "06:55")
+    move("07:00")
+    assert send("morning", "古い") == "deferred"
+    clock(monkeypatch, "06:59")
+    move("08:00")
+    clock(monkeypatch, "07:00")
+    checkins.tick()
+    assert not messages()
+    clock(monkeypatch, "08:00")
+    assert send("morning", "新しい") == "queued"
+    move("08:30")
+    clock(monkeypatch, "08:30")
+    assert send("morning", "再送").startswith("duplicate")
+    assert len(messages()) == 1
+
+
+def test_overlapping_early_checks_recheck_records_independently(monkeypatch):
+    clock(monkeypatch, "17:55")
+    with s.db(True) as c:
+        checkins.save(c, "check_ids", {"meal_check": "meal"})
+        sync.save(
+            sync.Snapshot(
+                complete=True,
+                observed_at=s.now(),
+                tasks=[{"id": "meal", "time": "17:57"}],
+            )
+        )
+    assert send("meal_check", "朝食と昼食") == "deferred"
+    assert send("nutrition", "夕食の提案") == "deferred"
+    log("meal", "朝食なし", type="breakfast", skipped=True)
+    clock(monkeypatch, "17:57")
+    checkins.tick()
+    assert [m["text"] for m in messages()] == ["昼食は何を食べましたか？"]
+    log("meal", "夕食", type="dinner")
+    clock(monkeypatch, "18:00")
+    checkins.tick()
+    assert len(messages()) == 1
+    with s.db() as c:
+        assert not checkins.state(c, "early_checks")
+
+
+@pytest.mark.parametrize(
+    "change", ["paused", "rescheduled", "relinked", "clear", "pending"]
+)
+def test_early_check_rechecks_task_and_conversation(monkeypatch, change):
+    clock(monkeypatch, "13:57")
+    with s.db(True) as c:
+        checkins.save(c, "check_ids", {"meal_check": "meal"})
+    assert send("meal_check", "昼食") == "deferred"
+    clock(monkeypatch, "14:01")
+    with s.db(True) as c:
+        if change in ("paused", "rescheduled"):
+            tasks = [] if change == "paused" else [{"id": "meal", "time": "13:59"}]
+            sync.save(sync.Snapshot(complete=True, observed_at=s.now(), tasks=tasks))
+        elif change == "relinked":
+            checkins.save(c, "check_ids", {"meal_check": "replacement"})
+        elif change == "clear":
+            checkins.save(c, "epoch", s.epoch(c) + 1)
+        elif change == "pending":
+            s.post(c, "open", "user", "質問", "dot")
+    checkins.tick()
+    assert not [m for m in messages() if m["role"] == "assistant"]
+    with s.db() as c:
+        assert not checkins.state(c, "early_checks")
+
+
+@pytest.mark.parametrize(
+    "time, day, quiet",
+    [
+        ("14:01", "2026-11-01", [["14:00", "14:01"]]),
+        ("14:01", "2026-11-01", [["14:01", "14:02"]]),
+        ("14:30", "2026-11-01", []),
+        ("14:00", "2026-11-02", []),
+    ],
+)
+def test_early_meal_drops_when_quiet_or_late(monkeypatch, time, day, quiet):
+    clock(monkeypatch, "13:57")
+    assert send("meal_check", "昼食") == "deferred"
+    routine(*quiet)
+    clock(monkeypatch, time, day)
+    checkins.tick()
+    assert not messages()
+    with s.db() as c:
+        assert not checkins.state(c, "early_checks")
+
+
 def test_meal_check_respects_skips_late_records_and_snacks(monkeypatch):
     clock(monkeypatch, "14:01")
     log("meal", "朝食なし", type="breakfast", skipped=True)
@@ -171,9 +321,40 @@ def test_no_late_or_quiet_prompts_and_no_nutrition_after_dinner(monkeypatch):
     assert not messages()
 
 
+def test_partial_check_links_preserve_other_checks_and_review_state(monkeypatch):
+    def run(*options):
+        monkeypatch.setattr(sys, "argv", ["reviews", *options])
+        checkins.setup()
+        return call("schedule")
+
+    original = run("--enable", "--link", "M", "L", "D", "E")
+    updated = run("--link-check", "morning", "A", "--link-check", "meal_check", "B")
+    assert updated["task_ids"] == {
+        "morning": "A",
+        "meal_check": "B",
+        "nutrition": "D",
+        "evening": "E",
+    }
+    assert updated["local_reviews"] == original["local_reviews"]
+    for extra in [
+        ["morning", "D"],
+        ["morning", "bad id"],
+        ["other", "X"],
+        ["morning", "X", "--link-check", "morning", "Y"],
+        ["morning", "X", "--link", "a", "b", "c", "d"],
+    ]:
+        with pytest.raises(SystemExit):
+            run("--disable", "--link-check", *extra)
+        assert call("schedule") == updated
+
+
 def test_synced_time_change_does_not_generate_a_second_timer(monkeypatch):
-    with s.db(True) as c:
-        checkins.save(c, "check_ids", {"meal_check": "meal-task"})
+    monkeypatch.setattr(
+        sys, "argv", ["reviews", "--link-check", "meal_check", "meal-task"]
+    )
+    checkins.setup()
+    assert call("schedule")["task_ids"] == {"meal_check": "meal-task"}
+    with s.db(True):
         sync.save(
             sync.Snapshot(
                 complete=True,

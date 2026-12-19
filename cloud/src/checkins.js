@@ -132,36 +132,51 @@ function compose(db, reason, text, date) {
   return questions.join('\n');
 }
 
-function inWindow(db, reason, at, run = at) {
-  const id = db.get('check_ids', {})[reason];
+function scheduledAt(db, reason, at, id) {
   const current = id && snapshot(db, at);
   const task = current ? current.tasks.find((task) => task.id === id) : { time: CHECKS[reason] };
-  if (!task) return false;
-  const elapsed = run - due(task, day(at));
+  return task ? due(task, day(at)) : NaN;
+}
+
+function inWindow(reason, elapsed) {
   return elapsed >= 0 && elapsed < (reason === 'morning' ? 15 : 30) * MINUTE;
 }
 
-function deliver(db, params, key, at) {
-  const { reason, text, request_id } = params;
+function publish(db, reason, item, at) {
   const date = day(at);
-  if (request_id !== 'vipa:' + date + ':' + reason || !inWindow(db, reason, at)) return 'silent';
   const settings = routine(db, date, { events: [] });
   if (settings.routine_status || hasPending(db)) return 'silent';
-  if (quiet(at, settings)) {
+  if (quiet(at, settings) || quiet(Date.parse(item.at), settings)) {
     if (reason !== 'morning') return 'silent';
-    db.set('morning_pending', { key, text, at: iso(at), epoch: db.epoch() });
+    db.set('morning_pending', item);
     return 'deferred';
   }
-  const body = compose(db, reason, text, date);
+  const body = compose(db, reason, item.text, date);
   if (!body) return 'silent';
-  db.post(key, 'assistant', clip(body));
+  db.post(item.key, 'assistant', clip(body));
   return 'queued';
+}
+
+function deliver(db, { reason, text, request_id }, key, at) {
+  if (request_id !== 'vipa:' + day(at) + ':' + reason) return 'silent';
+  const id = db.get('check_ids', {})[reason] ?? null;
+  const scheduled = scheduledAt(db, reason, at, id);
+  const item = { key, text, at: iso(at), epoch: db.epoch(), task_id: id };
+  if (inWindow(reason, at - scheduled)) return publish(db, reason, item, at);
+  if (!(scheduled > at && scheduled <= at + 10 * MINUTE && day(scheduled) === day(at))) return 'silent';
+  // Scheduled can start early. Keep the proposal, not a precomposed message.
+  item.at = iso(scheduled);
+  db.set('early_checks', { ...db.get('early_checks', {}), [reason]: item });
+  return 'deferred';
 }
 
 export function notify(db, params) {
   const { reason, request_id, text, urgent } = params;
   if (/^(chat|schedule):/.test(request_id))
     throw new Error('A diary or review settings request cannot send a notice');
+  const at = now();
+  const daily = DAILY.includes(reason);
+  if (daily) reconcileEarly(db, at, false);
   const token = digest(request_id);
   if (db.one('select 1 from notices where token=?', token)) return DUPLICATE;
   const normalized = text.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
@@ -172,9 +187,7 @@ export function notify(db, params) {
   )
     return 'silent';
 
-  const at = now();
   const date = day(at);
-  const daily = DAILY.includes(reason);
   let key;
   if (daily) {
     if (reason === 'meal_check') {
@@ -201,17 +214,44 @@ export function notify(db, params) {
   return result;
 }
 
+function reconcileEarly(db, at, release) {
+  const checks = db.get('early_checks');
+  if (!checks) return;
+  const ids = db.get('check_ids', {});
+  let changed = false;
+  for (const [reason, item] of Object.entries(checks)) {
+    const start = Date.parse(item.at);
+    const current = item.epoch === db.epoch() && item.key === 'daily:' + day(at) + ':' + reason;
+    const moved =
+      item.task_id !== (ids[reason] ?? null) || start !== scheduledAt(db, reason, at, item.task_id);
+    if (current && moved) {
+      // Release only an unsent reservation. A replacement run can use today's ID.
+      db.run('delete from notices where token=?', digest('vipa:' + day(at) + ':' + reason));
+    } else if (current) {
+      if (!release || at < start) continue;
+      if (inWindow(reason, at - start)) publish(db, reason, item, at);
+    }
+    delete checks[reason];
+    changed = true;
+  }
+  if (!changed) return;
+  if (Object.keys(checks).length) db.set('early_checks', checks);
+  else db.run("delete from state where k='early_checks'");
+}
+
 function resume(db, at) {
   const item = db.get('morning_pending');
   if (!item) return;
   const start = Date.parse(item.at);
   const date = day(at);
+  const id = db.get('check_ids', {}).morning ?? null;
   if (
     item.epoch === db.epoch() &&
+    (!Object.hasOwn(item, 'task_id') || item.task_id === id) &&
     start <= at &&
     at < start + 120 * MINUTE &&
     day(start) === date &&
-    inWindow(db, 'morning', at, start)
+    inWindow('morning', start - scheduledAt(db, 'morning', at, id))
   ) {
     const settings = routine(db, date, { events: [] });
     if (settings.routine_status || quiet(at, settings) || hasPending(db)) return;
@@ -224,6 +264,7 @@ function resume(db, at) {
 export function tick(db) {
   const at = now();
   const date = day(at);
+  reconcileEarly(db, at, true);
   resume(db, at);
   for (const [period, job] of Object.entries(plan(db).jobs)) {
     if (

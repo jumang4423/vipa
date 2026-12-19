@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, AwareDatetime, model_validator
 import store as s
 
-INTERVAL = 1800
+INTERVAL = 10 * 60
 GRACE = 180
 DAILY = ("morning", "meal_check", "nutrition", "evening")
 
@@ -94,7 +94,7 @@ def save(snapshot):
 
 
 def next_sync(c, now):
-    # Only the next half hour matters. Consider yesterday for runs just before midnight.
+    # Only the next polling interval matters. Consider yesterday for runs just before midnight.
     target = now + dt.timedelta(seconds=INTERVAL)
     snapshot = load()
     valid = snapshot and -60 <= (now - snapshot.observed_at).total_seconds() < 7 * 86400

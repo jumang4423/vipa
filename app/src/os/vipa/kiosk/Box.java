@@ -10,13 +10,14 @@ import android.os.PowerManager;
 import android.util.Log;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * The outbox, in one place, so the page's waiter and the alarm fallback cannot drift apart.
+ * Inbox requests and delivery shared by the WebView and background service.
  *
  * The connection is deliberately left open (no disconnect on success): the phone holds one
  * request at a time, and reusing the socket means no TLS handshake per wake-up.
@@ -73,6 +74,36 @@ final class Box {
         }
     }
 
+    /** Cancel the foreground wait only after the server confirms the reset. */
+    static boolean reset() {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(MainActivity.SERVER + "/api/reset").openConnection();
+            Tls.configure(c);
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(25000);
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json");
+            byte[] body = "{}".getBytes("UTF-8");
+            c.setFixedLengthStreamingMode(body.length);
+            try (OutputStream os = c.getOutputStream()) {
+                os.write(body);
+            }
+            int status = c.getResponseCode();
+            Log.i(TAG, "reset HTTP " + status);
+            if (status != 200 || !new JSONObject(read(c.getInputStream())).optBoolean("ok"))
+                return false;
+            abort();
+            return true;
+        } catch (Exception ex) {
+            Log.w(TAG, "reset failed " + ex.getClass().getSimpleName());
+            return false;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
     /** Apply one response: advance the cursor, notify if nobody is looking. */
     static synchronized void consume(Context ctx, JSONObject o) {
         if (o == null)
@@ -109,6 +140,17 @@ final class Box {
             notify(ctx, text.toString());
         } catch (Throwable t) {
             Log.i(TAG, "consume FAIL " + t.getClass().getSimpleName());
+        }
+    }
+
+    /** Only acknowledge messages drawn while the screen was visible. */
+    static void seen(Context ctx, int seq) {
+        if (seq < 0 || !MainActivity.visible || !isScreenOn(ctx)) return;
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences("vipa", 0);
+            if (seq > sp.getInt("lastSeq", 0))
+                sp.edit().putInt("lastSeq", seq).apply();
+        } catch (Throwable ignored) {
         }
     }
 

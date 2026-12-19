@@ -11,9 +11,7 @@ import store as s
 
 
 @pytest.fixture(autouse=True)
-def home(tmp_path, monkeypatch):
-    monkeypatch.setattr(s, "ROOT", tmp_path)
-    monkeypatch.setattr(s, "DATA", tmp_path / "data")
+def home(monkeypatch):
     monkeypatch.setattr(
         s, "now", lambda: dt.datetime(2026, 12, 31, 23, 59, tzinfo=s.TZ)
     )

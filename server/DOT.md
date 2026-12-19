@@ -18,6 +18,10 @@ Use vipa_schedule for local settings and last observed timings. Verify the live 
 
 ## Required inbox
 
+For cloud installations with the private Google Tasks script, use the
+[Google Tasks inbox rule](../cloud/TASKS.md#connect-or-upgrade) in place of
+the read-only instruction below.
+
 Create an event task named **VIPA inbox**. Select the VIPA event `vipa.message.received` with no timer or polling. Use the entire block below for the task instructions. Confirm the event trigger and Monitoring state after saving.
 
 ```text

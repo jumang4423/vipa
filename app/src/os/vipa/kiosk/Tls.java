@@ -31,9 +31,9 @@ final class Tls {
         }
         ((HttpsURLConnection) c).setSSLSocketFactory(factory);
         c.setInstanceFollowRedirects(false);
+        c.setRequestProperty("User-Agent", "VIPA-KYF39/3.0");
         c.setRequestProperty(
             "Authorization", "Bearer " + ctx.getSharedPreferences("vipa", 0).getString("auth", ""));
         c.setRequestProperty("ngrok-skip-browser-warning", "1");
-
     }
 }

@@ -10,7 +10,7 @@ import org.json.JSONObject;
 
 /** A short-lived dictation. It never enters the message outbox. */
 final class Caption {
-    private final MainActivity.MediaRecorderHolder recorder = new MainActivity.MediaRecorderHolder();
+    private final VoiceRecorder recorder = new VoiceRecorder();
     private final File audio;
 
     Caption(Context context) throws Exception {
@@ -28,7 +28,7 @@ final class Caption {
         recorder.stop();
         HttpURLConnection c = null;
         try {
-            if (discard || audio.length() < 1200 || audio.length() > 128000) return null;
+            if (discard || audio.length() < VoiceRecorder.MIN_BYTES || audio.length() > 128000) return null;
             c = (HttpURLConnection) new URL(MainActivity.SERVER + "/api/caption").openConnection();
             Tls.configure(c);
             c.setConnectTimeout(15000);

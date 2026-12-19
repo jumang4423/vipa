@@ -1,122 +1,27 @@
+"""Authenticated phone API and entry point for the single-owner Mac service."""
+
 import asyncio
 import hmac
 import os
 import re
-import threading
 import time
-from contextlib import asynccontextmanager
 
-import actions as a
-import agent
-import checkins
-import uploads
-import photos
-from starlette.middleware.gzip import GZipMiddleware
-import auth
-import events
-import httpx
-import ical
-import store as s
-import sync
-import quick
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from starlette.middleware.gzip import GZipMiddleware
 
+import auth
+import events
+import photos
+import quick
+import store as s
+import sync
+import uploads
+from jobs import alarms as alarms, lifespan
+from speech import recognize, speech_options as speech_options
 
-def alarms():
-    with s.db(True) as c:
-        for row in c.execute(
-            "select * from alarms where sent=0 and at<=?", (time.time(),)
-        ).fetchall():
-            s.post(c, "alarm:" + row["key"], "assistant", row["text"])
-            c.execute("update alarms set sent=1 where key=?", (row["key"],))
-
-
-def daily():
-    t = s.now()
-    if t.hour not in (7, 14, 19):
-        return
-    key = "daily:" + s.day() + ":" + str(t.hour)
-    with s.db() as c:
-        if c.execute("select 1 from messages where key=?", (key,)).fetchone():
-            return
-        missing = a.missing(c)
-    if t.hour == 14:
-        if not missing:
-            return
-        text = "What did you have for " + " and ".join(missing) + "?"
-    elif t.hour == 19:
-        text = "Did you drink alcohol today? How are you feeling?"
-    else:
-        parts = []
-        try:
-            coords = s.conf().get("location")
-            if not coords:
-                raise ValueError("no weather location")
-            f = (
-                httpx.get(
-                    "https://api.open-meteo.com/v1/forecast",
-                    params=dict(
-                        latitude=coords[0],
-                        longitude=coords[1],
-                        daily="temperature_2m_max,precipitation_probability_max",
-                        timezone="Asia/Tokyo",
-                        forecast_days=1,
-                    ),
-                    timeout=10,
-                )
-                .raise_for_status()
-                .json()["daily"]
-            )
-            parts.append(
-                f"High of {round(f['temperature_2m_max'][0])}°C, chance of rain {f['precipitation_probability_max'][0]}%"
-            )
-        except Exception:
-            print("weather unavailable", flush=True)
-        parts += [
-            e["at"] + " " + e["title"]
-            for e in s.schedule(s.day())["items"]
-            if e.get("cal")
-        ]
-        if not parts:
-            return
-        text = "\n".join(parts)
-    with s.db(True) as c:
-        if not c.execute("select 1 from messages where key=?", (key,)).fetchone():
-            s.post(c, key, "assistant", text)
-
-
-def repeat(stop, fn, seconds):
-    while not stop.is_set():
-        try:
-            fn()
-        except Exception as e:
-            print(fn.__name__, type(e).__name__, flush=True)
-        if fn is agent.work:
-            s.changed.wait(seconds)
-            s.changed.clear()
-        else:
-            stop.wait(seconds)
-
-
-@asynccontextmanager
-async def lifespan(app):
-    s.init()
-    stop = threading.Event()
-    jobs = [(agent.work, 1), (uploads.expire, 3600), (alarms, 1)]
-    if s.conf().get("active"):
-        jobs.append((checkins.tick, 60))
-        if ical.feeds():
-            jobs.append((ical.main, 60))
-        if not s.conf().get("dot_daily"):
-            jobs.append((daily, 60))
-    for fn, seconds in jobs:
-        threading.Thread(target=repeat, args=(stop, fn, seconds), daemon=True).start()
-    yield
-    stop.set()
-    s.changed.set()
-
-
+MAX_SEQUENCE = 2**63 - 1  # SQLite INTEGER
+THREAD_PAGE_SIZE = 16
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=512, compresslevel=4)
 app.include_router(auth.router)
@@ -128,7 +33,7 @@ async def guard(req: Request, call_next):
     if req.method == "POST":
         size = req.headers.get("content-length", "")
         if not size.isdecimal() or int(size) > (
-            14000000 if req.url.path == "/api/voice" else 128000
+            uploads.MAX if req.url.path == "/api/voice" else 128000
         ):
             return JSONResponse({}, 413)
     if req.url.path.startswith("/api/"):
@@ -164,15 +69,17 @@ def body(date: s.dt.date | None = None):
 
 
 @app.get("/api/thread")
-def thread(before: int = 9223372036854775807, plan: str | None = None):
+def thread(before: int = MAX_SEQUENCE, plan: str | None = None):
     with s.db() as c:
         rows = c.execute(
-            "select seq,role,text,ts,key,photos.seq is not null as has_photo from messages left join photos using(seq) where epoch=? and seq<? order by seq desc limit 17",
-            (s.epoch(c), min(before, 9223372036854775807)),
+            """select seq,role,text,ts,key,photos.seq is not null as has_photo
+            from messages left join photos using(seq)
+            where epoch=? and seq<? order by seq desc limit ?""",
+            (s.epoch(c), min(before, MAX_SEQUENCE), THREAD_PAGE_SIZE + 1),
         ).fetchall()
         return dict(
-            messages=[s.wire_message(r) for r in reversed(rows[:16])],
-            more=len(rows) > 16,
+            messages=[s.wire_message(r) for r in reversed(rows[:THREAD_PAGE_SIZE])],
+            more=len(rows) > THREAD_PAGE_SIZE,
             **(sync.bundle(c, plan) if plan is not None else {}),
             pending=s.pending(c),
         )
@@ -209,9 +116,18 @@ async def wait(
             s.listeners.discard(listener)
 
 
-def submit(req, text):
+def request_id(req: Request) -> str:
+    """Each phone send keeps one idempotency key across upload retries."""
     key = req.headers.get("x-request-id", "")
-    if not re.fullmatch("[a-z0-9-]{16,64}", key) or not 0 < len(text.strip()) <= 8000:
+    if not re.fullmatch("[a-z0-9-]{16,64}", key):
+        raise HTTPException(400)
+    return key
+
+
+def submit(req, text):
+    key = request_id(req)
+    text = text.strip()
+    if not 0 < len(text) <= 8000:
         raise HTTPException(400)
     with s.db(True) as c:
         cfg = s.conf()
@@ -226,9 +142,7 @@ def submit(req, text):
                 # An optional cache failure must never drop a phone message.
                 pass
         try:
-            seq = s.post(
-                c, key, "user", text.strip(), "done" if answer else cfg["route"]
-            )
+            seq = s.post(c, key, "user", text, "done" if answer else cfg["route"])
             if answer:
                 s.post(c, "reply:" + key, "assistant", answer)
         except ValueError:
@@ -245,15 +159,11 @@ def incoming(req: Request, body: dict):
 
 @app.post("/api/photo", status_code=202)
 async def photo(req: Request):
-    key = req.headers.get("x-request-id", "")
+    key = request_id(req)
     raw = await req.body()
     # Two-byte big-endian UTF-8 caption length, caption, then JPEG.
     n = int.from_bytes(raw[:2], "big")
-    if (
-        not re.fullmatch("[a-z0-9-]{16,64}", key)
-        or n > 4000
-        or not 0 < len(raw) - 2 - n <= 48000
-    ):
+    if n > 4000 or not 0 < len(raw) - 2 - n <= 48000:
         raise HTTPException(400)
     try:
         caption = raw[2 : 2 + n].decode().strip() or "Photo"
@@ -286,16 +196,14 @@ def download(photo_id: str):
 
 @app.post("/api/voice", status_code=202)
 async def voice(req: Request):
+    key = request_id(req)
     audio = await req.body()
-    if not re.fullmatch("[a-z0-9-]{16,64}", req.headers.get("x-request-id", "")):
-        raise HTTPException(400)
     if not s.conf().get("GROQ_API_KEY"):
         raise HTTPException(422, "voice disabled")
-    key = req.headers["x-request-id"]
     with s.db() as c:
         old = c.execute(
             "select seq from messages where role='user' and key=?",
-            (req.headers.get("x-request-id", ""),),
+            (key,),
         ).fetchone()
         if old:
             return dict(ok=True, seq=old[0])
@@ -320,21 +228,6 @@ async def voice(req: Request):
     return result
 
 
-def speech_options():
-    options = dict(
-        model="whisper-large-v3-turbo", temperature="0", response_format="verbose_json"
-    )
-    language = s.conf().get("language")
-    if language and language != "auto":
-        options["language"] = language
-    else:
-        # Alternate languages in the context so Whisper keeps code switches.
-        options["prompt"] = (
-            "こんにちは。 Hello, how are you? 今日はどうですか？ See you tomorrow."
-        )
-    return options
-
-
 @app.post("/api/caption")
 async def caption(req: Request):
     """Return an editable draft without submitting a chat message."""
@@ -345,33 +238,6 @@ async def caption(req: Request):
 
 async def transcribe(req, audio):
     return submit(req, await recognize(audio))
-
-
-async def recognize(audio):
-    if len(audio) < 1200:
-        raise HTTPException(400)
-    async with httpx.AsyncClient(timeout=90) as client:
-        try:
-            r = await client.post(
-                "https://api.groq.com/openai/v1/audio/transcriptions",
-                headers={"Authorization": "Bearer " + s.conf()["GROQ_API_KEY"]},
-                data=speech_options(),
-                files={"file": ("rec.m4a", audio, "audio/mp4")},
-            )
-            data = r.raise_for_status().json()
-        except Exception:
-            raise HTTPException(502, "transcription failed")
-    text = data.get("text", "").strip()
-    if (
-        not text
-        or re.fullmatch(r"[\W_]+|ご視聴ありがとうございました。?", text)
-        or (
-            data.get("segments")
-            and all(x.get("no_speech_prob", 0) > 0.75 for x in data["segments"])
-        )
-    ):
-        raise HTTPException(422, "unclear")
-    return text
 
 
 @app.post("/api/reset")

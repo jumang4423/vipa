@@ -1,5 +1,10 @@
 # Set up VIPA on a Mac
 
+To use VIPA while the Mac sleeps, follow [VIPA Cloud setup and migration](cloud/MIGRATION.md).
+That guide also covers switching an existing installation and restoring the
+Mac service. The commands below set up **Mac hosting**. Keep them separate
+from the cloud steps to avoid running two services.
+
 Use this guide for a person or a Dot helping them. The default setup is one logged-in Mac user, one authorized Android phone, one ngrok HTTPS origin and one Dot. Keep the Mac awake and connected. Schedules use Asia/Tokyo. A signed APK is included, so the Android SDK and JDK are only needed for source builds.
 
 ## Instructions for a setup agent
@@ -78,7 +83,7 @@ Send **VIPA ping** from the handset using **Menu → Text**. Confirm **VIPA pong
 1. For an existing install, update the Mac service and handset once. In the VIPA plugin settings select **Refresh tools**. Confirm the plugin provides `vipa_sync_schedule`.
 2. Have the Dot verify all active VIPA timed tasks in Scheduled and [sync their times](server/DOT.md#keep-the-phones-wake-times-in-sync). The times in the template are examples. Change, pause or delete tasks without rebuilding the APK. The server deduplicates each daily reason per Japan date, including after a time change. Set quiet hours in the private routine. See [observations and review settings](server/OBSERVATIONS.md) for the delivery windows, the one-time task ID link and the optional Mac review jobs.
 3. Run `./vipa check` for cache age and active count. The private file `~/.vipa/data/dot_schedule.json` holds timing hints. Keep `~/.vipa/data/schedule.json` for the owner's routine. Missing, invalid or week-old hints do not block messages. A direct edit in Scheduled does not trigger an immediate callback. The next timed check reconciles when it has full access. Recent delivery times help if the hint is missing or out of date.
-4. The Mac suggests a wake about three minutes after a scheduled run, or in 30 minutes, whichever comes first. A check that finishes later can arrive on the following sync. The phone retries failed idle requests after 5, 15 and then 30 minutes. Reopen VIPA for an immediate check.
+4. The Mac suggests a wake about three minutes after a scheduled run, or in 10 minutes, whichever comes first. A check that finishes later can arrive on the following sync. The phone retries failed idle requests after 5, 15 and then 30 minutes. Reopen VIPA for an immediate check.
 
 The phone separately stores the next two calendar days and explicit reminders in app-private storage. Once synced, Android alarms work without the Mac or network. The Mac keeps a matching chat entry. The phone matches alert IDs to avoid a second vibration. An offline phone cannot learn about new or cancelled plans until it reconnects. Reboot restores alarms. Force-stopping the app requires reopening it.
 
@@ -118,19 +123,23 @@ To disable local shortcuts and Tasks prefetch, set `quick_reads` to `false` in t
 ```sh
 ./restart.sh
 ~/.vipa/env/bin/python server/check.py
-uv pip install --python ~/.vipa/env/bin/python pytest
-~/.vipa/env/bin/python -m pytest -q server
+./vipa test
 ```
 
-With Node.js installed, run `node app/test_inbox.js` to check WebView resume and duplicate delivery without a handset.
+Run `./vipa test all` for the handset and cloud suites as well. See the
+[developer guide](CONTRIBUTING.md) for dependencies and isolated builds.
 
-For a source build use a JDK, Android SDK Platform 34 and Build Tools 34.0.0, then run ./app/build.sh. Install the resulting app/out/vipa.apk with ./app/install.sh out/vipa.apk. Keep the generated private signing key and password in ~/.vipa backed up together. Android requires matching signatures for an in-place upgrade. Use one signing lineage. The old os.vipa.kiosk and new os.vipa.life have separate storage. Stop the old app after testing.
+For a source build, run `./app/build.sh` and use `./vipa pair app/out/vipa.apk`
+from the repository root. This follows the current backend. The bundled release
+uses its own signing key. An in-place upgrade requires the same signing key
+as the installed APK. Back up `signing.jks` and `signing.pass` together.
+The old `os.vipa.kiosk` and new `os.vipa.life` have separate storage.
 
 For an existing Hermes deployment, do a backup first. Run server/migrate.py with the HTTPS origin using the project's virtual environment, before creating a new settings.json or editing the copied schedule. This imports legacy day files, visible message history, routines and calendar state. It preserves existing duplicates and refuses silent changes to previously imported days. The old archive stays local. Set route to dot, dot_daily and active to true in the private settings file once paired. Stop old cron and calendar services at cutover. Never run both stacks on the same public URL.
 
 ## Privacy and access
 
-The service listens on 127.0.0.1:8100 behind ngrok. TLS terminates at the tunnel. The phone trusts bundled ISRG roots and checks the hostname. Groq receives recordings when enabled. The server stages multipart audio under ~/.vipa/uploads until transcription succeeds or is rejected. An hourly job removes fragments older than 24 hours. Dot receives transcribed text or keypad text plus up to six prior turns from this session. The paired plugin can read body records and the calendar, send constrained notifications, process edits for open requests and accept explicit VIPA reports from a paired Dot chat. The plugin can also read local reviews and change review settings on request. The Codex route sends its recent context, including body records, to Codex. Keep the private data directory, SQLite backups, OAuth credentials and Android signing material off Git. Local data is not encrypted by the app. Revoke access by disconnecting the plugin, disabling the task and removing the OAuth and subscription rows. Rotate the phone token and pair again if the handset is lost.
+The service listens on 127.0.0.1:8100 behind ngrok. TLS terminates at the tunnel. The phone trusts bundled ISRG and Google Trust Services roots and checks the hostname. Groq receives recordings when enabled. The server stages multipart audio under ~/.vipa/uploads until transcription succeeds or is rejected. An hourly job removes fragments older than 24 hours. Dot receives transcribed text or keypad text plus up to six prior turns from this session. The paired plugin can read body records and the calendar, send constrained notifications, process edits for open requests and accept explicit VIPA reports from a paired Dot chat. The plugin can also read local reviews and change review settings on request. The Codex route sends its recent context, including body records, to Codex. Keep the private data directory, SQLite backups, OAuth credentials and Android signing material off Git. Local data is not encrypted by the app. Revoke access by disconnecting the plugin, disabling the task and removing the OAuth and subscription rows. Rotate the phone token and pair again if the handset is lost.
 
 Plugin access may require renewal. A notification accepted by the server can still wait for the handset to reconnect. Scheduled runs may start late. On failure inspect ~/.vipa/ai.vipa.core.log and the task history. To stop the services, run launchctl bootout gui/$(id -u)/ai.vipa.core and repeat for ai.vipa.ngrok. Remove their plists from ~/Library/LaunchAgents if disabling future launches. Back up before removing any data.
 

@@ -22,27 +22,13 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import org.json.JSONArray;
 import org.json.JSONObject;
 
-/**
- * vipa terminal.
- *
- * Shows the chat the home machine serves, and uploads voice to it.
- * top-left = reply (record) / bottom keys = jump to end / d-pad = scroll
- */
+/** KYF39 keypad, composition overlays and the bundled inbox WebView. */
 public class MainActivity extends Activity {
     static volatile String SERVER = "https://unpaired.invalid";
-    private static android.content.Context sCtx = null;
-    private static android.content.Context appCtx = null;
-    private String home = SERVER + "/";
+    private static final String HOME = "file:///android_asset/index.html";
     private static final String TAG = "VIPA";
     private static final int MAX_RETRY = 6;
 
@@ -214,21 +200,7 @@ public class MainActivity extends Activity {
         preparing = true;
         new Thread(() -> {
             try {
-                byte[] jpeg;
-                try {
-                    if (!capture || CaptureProvider.file(this).length() > 0) {
-                        jpeg = Photo.prepare(this, capture ? CaptureProvider.URI : data.getData());
-                    } else if (data != null && data.getData() != null) {
-                        jpeg = Photo.prepare(this, data.getData());
-                    } else {
-                        // Some camera apps only return a thumbnail.
-                        android.graphics.Bitmap thumb = data == null ? null : data.getParcelableExtra("data");
-                        if (thumb == null) throw new java.io.IOException();
-                        jpeg = Photo.encode(thumb, 1);
-                    }
-                } finally {
-                    if (capture) CaptureProvider.file(this).delete();
-                }
+                byte[] jpeg = Photo.fromResult(this, capture, data);
                 handler.post(() -> {
                     preparing = false;
                     if (isDestroyed() || isFinishing()) return;
@@ -275,7 +247,7 @@ public class MainActivity extends Activity {
 
     public static volatile boolean visible = false;
 
-    private MediaRecorderHolder rec = new MediaRecorderHolder();
+    private final VoiceRecorder rec = new VoiceRecorder();
     // A voice note is a sentence, not a recording session: half an hour of forgotten microphone
     // is battery, privacy and a 5 MB upload. Ten minutes is the ceiling, and closing the phone
     // (the screen going away) aborts rather than sends — a fragment captured in a pocket is not
@@ -291,9 +263,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
 
-        appCtx = getApplicationContext();
-        initServer(appCtx);
-        home = "file:///android_asset/index.html";
+        initServer(this);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().setFlags(
             WindowManager.LayoutParams.FLAG_FULLSCREEN, WindowManager.LayoutParams.FLAG_FULLSCREEN);
@@ -334,7 +304,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView v, String url) {
                 pageReady = true;
-                v.loadUrl("javascript:try{setHold(" + pageHoldSeconds() + ")}catch(e){}");
+                v.loadUrl("javascript:try{setHold(" + PollTiming.HOLD_SECONDS + ")}catch(e){}");
             }
 
             @Override
@@ -343,7 +313,7 @@ public class MainActivity extends Activity {
                     retry++;
                     handler.postDelayed(new Runnable() {
                         public void run() {
-                            web.loadUrl(home);
+                            web.loadUrl(HOME);
                         }
                     }, 3000L * retry);
                 } else {
@@ -371,7 +341,7 @@ public class MainActivity extends Activity {
         });
         applySoftkeys();
         hidePointerIcon();
-        web.loadUrl(home);
+        web.loadUrl(HOME);
         handler.postDelayed(new Runnable() {
             public void run() {
                 applySoftkeys();
@@ -380,7 +350,7 @@ public class MainActivity extends Activity {
         refreshCharging();
         watchPower();
         watchNetwork();
-        MainActivity.scheduleAlarm(this,PhonePlan.HALF_HOUR);
+        PollReceiver.schedule(this, PollTiming.FALLBACK_MS);
     }
 
     static volatile boolean charging = false;
@@ -457,20 +427,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Arm the safety-net alarm. Works from the activity and from PollReceiver alike. */
-    static void scheduleAlarm(android.content.Context ctx, long delayMs) {
-        try {
-            android.app.AlarmManager am =
-                (android.app.AlarmManager) ctx.getSystemService(android.content.Context.ALARM_SERVICE);
-            android.content.Intent i = new android.content.Intent(ctx, PollReceiver.class);
-            android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(ctx, 0, i, 0);
-            am.setExact(android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP, android.os.SystemClock.elapsedRealtime() + delayMs, pi);
-            Log.i(TAG, "next poll in " + delayMs + "ms");
-        } catch (Throwable t) {
-            Log.i(TAG, "alarm FAIL " + t);
-        }
-    }
-
     @Override
     protected void onResume() {
         super.onResume();
@@ -540,22 +496,6 @@ public class MainActivity extends Activity {
         super.onPause();
     }
 
-    static int pageHoldSeconds() {
-        return 230;
-    }
-
-    static boolean isAwake() {
-        try {
-            if (!visible || sCtx == null)
-                return false;
-            android.os.PowerManager pm =
-                (android.os.PowerManager) sCtx.getSystemService(android.content.Context.POWER_SERVICE);
-            return pm.isScreenOn();
-        } catch (Throwable t) {
-            return visible;
-        }
-    }
-
     /**
      * The page reports what it actually drew, so a message read on screen is never
      *  announced again as a notification when the phone is closed.
@@ -602,18 +542,7 @@ public class MainActivity extends Activity {
 
         @android.webkit.JavascriptInterface
         public void seen(int seq) {
-            if (seq < 0)
-                return;
-            // Only what was drawn on a screen someone was looking at counts as seen.
-            if (!isAwake())
-                return;
-            try {
-                android.content.SharedPreferences sp = getSharedPreferences("vipa", 0);
-                // 0 is a real state: the box was emptied, so nothing has been seen yet.
-                if (seq > sp.getInt("lastSeq", 0))
-                    sp.edit().putInt("lastSeq", seq).apply();
-            } catch (Throwable ignored) {
-            }
+            Box.seen(MainActivity.this, seq);
         }
     }
 
@@ -739,9 +668,9 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------ keys
 
     static void initServer(android.content.Context ctx) {
-        sCtx = ctx.getApplicationContext();
-        Tls.ctx = sCtx;
-        SERVER = sCtx.getSharedPreferences("vipa", 0).getString("base", "https://unpaired.invalid");
+        android.content.Context app = ctx.getApplicationContext();
+        Tls.ctx = app;
+        SERVER = app.getSharedPreferences("vipa", 0).getString("base", "https://unpaired.invalid");
     }
 
     private int dip(int v) {
@@ -886,7 +815,7 @@ public class MainActivity extends Activity {
     public boolean onKeyDown(int keyCode, KeyEvent e) {
         if (keyCode == KeyEvent.KEYCODE_MENU) {
             retry = 0;
-            web.loadUrl(home);
+            web.loadUrl(HOME);
             return true;
         }
         return super.onKeyDown(keyCode, e);
@@ -948,9 +877,7 @@ public class MainActivity extends Activity {
                 File f = recFile();
                 Log.i(TAG, "rec size=" + f.length());
                 try {
-                    if (f.length() < 1200)
-                        throw new java.io.IOException();
-                    Outbox.enqueue(MainActivity.this, readBytes(f), true);
+                    Outbox.enqueue(MainActivity.this, VoiceRecorder.readMessage(f), true);
                     f.delete();
                 } catch (Exception ex) {
                     handler.post(() -> web.loadUrl("javascript:showError('Recording failed')"));
@@ -1004,31 +931,7 @@ public class MainActivity extends Activity {
         clearHint.setText("Clearing…");
         Log.i(TAG, "clear confirmed");
         new Thread(() -> {
-            HttpURLConnection c = null;
-            boolean ok = false;
-            try {
-                c = (HttpURLConnection) new URL(SERVER + "/api/reset").openConnection();
-                Tls.configure(c);
-                c.setConnectTimeout(15000);
-                c.setReadTimeout(25000);
-                c.setRequestMethod("POST");
-                c.setDoOutput(true);
-                c.setRequestProperty("Content-Type", "application/json");
-                byte[] body = "{}".getBytes("UTF-8");
-                c.setFixedLengthStreamingMode(body.length);
-                try (OutputStream os = c.getOutputStream()) {
-                    os.write(body);
-                }
-                int status = c.getResponseCode();
-                Log.i(TAG, "reset HTTP " + status);
-                ok = status == 200 && new JSONObject(Box.read(c.getInputStream())).optBoolean("ok");
-                if (ok) Box.abort();
-            } catch (Exception ex) {
-                Log.w(TAG, "reset failed " + ex.getClass().getSimpleName());
-            } finally {
-                if (c != null) c.disconnect();
-            }
-            final boolean confirmed = ok;
+            boolean confirmed = Box.reset();
             handler.post(() -> {
                 resetting = false;
                 if (isDestroyed()) return;
@@ -1300,16 +1203,6 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------ util
 
-    private static byte[] readBytes(File f) throws Exception {
-        FileInputStream in = new FileInputStream(f);
-        ByteArrayOutputStream o = new ByteArrayOutputStream();
-        byte[] buf = new byte[8192];
-        int n;
-        while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
-        in.close();
-        return o.toByteArray();
-    }
-
     private String offlinePage(String reason) {
         String safe = reason == null ? "" : reason.replace("<", "(").replace(">", ")");
         return "<!doctype html><html><head><meta charset='utf-8'>"
@@ -1320,51 +1213,5 @@ public class MainActivity extends Activity {
             + "Cannot reach the server.<br>Press the menu key to retry."
             + "<div class='s'>" + safe + "</div>"
             + "</div></body></html>";
-    }
-
-    /** Thin MediaRecorder wrapper (null-safe). */
-    static class MediaRecorderHolder {
-        android.media.MediaRecorder mr;
-        volatile boolean recording;
-
-        void start(File out) throws Exception {
-            mr = new android.media.MediaRecorder();
-            mr.setAudioSource(android.media.MediaRecorder.AudioSource.MIC);
-            mr.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4);
-            mr.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC);
-            mr.setAudioSamplingRate(16000);
-            mr.setAudioEncodingBitRate(16000);
-            mr.setAudioChannels(1);
-            mr.setOutputFile(out.getAbsolutePath());
-            mr.prepare();
-            mr.start();
-            recording = true;
-        }
-
-        void stop() {
-            recording = false;
-            if (mr != null) {
-                try {
-                    mr.stop();
-                } catch (Throwable ignored) {
-                }
-                try {
-                    mr.release();
-                } catch (Throwable ignored) {
-                }
-                mr = null;
-            }
-        }
-
-        void release() {
-            recording = false;
-            if (mr != null) {
-                try {
-                    mr.release();
-                } catch (Throwable ignored) {
-                }
-                mr = null;
-            }
-        }
     }
 }

@@ -40,7 +40,7 @@ public final class SyncService extends IntentService {
             Outbox.kick(this);
             while (!MainActivity.visible) {
                 int last = getSharedPreferences("vipa", 0).getInt("lastSeq", 0);
-                int hold = pending ? MainActivity.pageHoldSeconds() : 0;
+                int hold = pending ? PollTiming.HOLD_SECONDS : 0;
                 String path = "/api/wait?since=" + last + "&timeout=" + hold
                     + "&plan=" + PhonePlan.revision(this);
                 JSONObject o = Box.get(path, 12000, (hold + 25) * 1000);
@@ -52,16 +52,10 @@ public final class SyncService extends IntentService {
                 PhonePlan.apply(this, o);
                 Box.consume(this, o);
                 pending = !o.isNull("pending");
-                long delay = o.optLong("next_sync_at") - o.optLong("server_ms");
-                if (delay <= 0)
-                    delay = PhonePlan.HALF_HOUR;
+                long serverDelay = o.optLong("next_sync_at") - o.optLong("server_ms");
                 boolean more = o.getJSONArray("messages").length() >= 100;
-                if (pending)
-                    delay = (hold > 0 ? hold : MainActivity.pageHoldSeconds()) * 1000L + 35000L;
-                else if (Outbox.files(this).length > 0 || more)
-                    delay = 60000L;
-                MainActivity.scheduleAlarm(
-                    this, Math.max(30000L, Math.min(delay, PhonePlan.HALF_HOUR)));
+                boolean backlog = more || (!pending && Outbox.files(this).length > 0);
+                PollReceiver.schedule(this, PollTiming.nextDelayMs(serverDelay, pending, backlog));
                 if ((!pending && !more) || android.os.SystemClock.elapsedRealtime() >= end)
                     return;
                 // A held socket can sleep. The alarm is a watchdog for pending work.
@@ -74,9 +68,7 @@ public final class SyncService extends IntentService {
                 android.content.SharedPreferences sp = getSharedPreferences("vipa", 0);
                 int failures = Math.min(3, sp.getInt("failures", 0) + 1);
                 sp.edit().putInt("failures", failures).apply();
-                MainActivity.scheduleAlarm(this,
-                    pending ? 60000
-                            : failures == 1 ? 300000 : failures == 2 ? 900000 : PhonePlan.HALF_HOUR);
+                PollReceiver.schedule(this, PollTiming.retryDelayMs(pending, failures));
             }
         } finally {
             if (lock.isHeld())

@@ -23,3 +23,17 @@ settings.json
 *.db-*
 *.aiff
 *.m4a
+
+# Local Cloudflare development
+cloud/node_modules/
+cloud/.wrangler/
+cloud/.dev.vars*
+cloud/.secrets*
+cloud/dist/
+cloud/generated/
+
+secrets.json
+cloud/export-*.json
+cloud/local.json
+cloud/import.json
+backups/pre-cloud-*/

@@ -1,6 +1,7 @@
 package os.vipa.life;
 
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Matrix;
@@ -9,8 +10,23 @@ import android.net.Uri;
 import java.io.*;
 
 final class Photo {
+    /** Some cameras return a URI or a thumbnail instead of writing the requested file. */
+    static byte[] fromResult(Context ctx, boolean capture, Intent data) throws IOException {
+        try {
+            if (capture && CaptureProvider.file(ctx).length() > 0)
+                return prepare(ctx, CaptureProvider.URI);
+            if (data != null && data.getData() != null)
+                return prepare(ctx, data.getData());
+            Bitmap thumb = capture && data != null ? data.getParcelableExtra("data") : null;
+            if (thumb == null) throw new IOException("No image returned");
+            return encode(thumb, 1);
+        } finally {
+            if (capture) CaptureProvider.file(ctx).delete();
+        }
+    }
+
     // API 22's ExifInterface needs a path. Only keep the compressed pixels.
-    static byte[] prepare(Context ctx, Uri uri) throws IOException {
+    private static byte[] prepare(Context ctx, Uri uri) throws IOException {
         File tmp = File.createTempFile("pick", ".jpg", ctx.getCacheDir());
         try {
             try (InputStream in = ctx.getContentResolver().openInputStream(uri);
@@ -42,7 +58,7 @@ final class Photo {
         }
     }
 
-    static byte[] encode(Bitmap b, int orientation) throws IOException {
+    private static byte[] encode(Bitmap b, int orientation) throws IOException {
         Matrix m = new Matrix();
         if (orientation == 3 || orientation == 4) m.setRotate(180);
         if (orientation == 5 || orientation == 6) m.setRotate(90);

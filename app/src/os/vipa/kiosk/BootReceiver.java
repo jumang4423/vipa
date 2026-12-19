@@ -9,7 +9,7 @@ public class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent i) {
         PhonePlan.apply(c, null);
-        MainActivity.scheduleAlarm(c, 60000);
+        PollReceiver.schedule(c, 60_000L);
         if (Intent.ACTION_BOOT_COMPLETED.equals(i.getAction())) {
             Intent open = new Intent(c, MainActivity.class);
             open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

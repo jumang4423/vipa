@@ -9,8 +9,7 @@ END = dt.date(2026, 1, 4)
 
 
 @pytest.fixture
-def db(tmp_path, monkeypatch):
-    monkeypatch.setattr(s, "DATA", tmp_path / "data")
+def db():
     s.init()
     with s.db(True) as c:
         yield c

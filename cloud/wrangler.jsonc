@@ -1,0 +1,13 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name":"vipa-kyf39",
+  "main":"src/worker.js",
+  "compatibility_date":"2026-12-01",
+  "compatibility_flags":["nodejs_compat","fetch_redirect_error"],
+  "workers_dev":true,
+  "preview_urls":false,
+  "observability":{"enabled":false},
+  "durable_objects":{"bindings":[{"name":"OWNER","class_name":"Vipa"}]},
+  "migrations":[{"tag":"v1","new_sqlite_classes":["Vipa"]}],
+  "rules":[{"type":"Text","globs":["**/*.md","**/*.sql"],"fallthrough":true}]
+}

@@ -5,10 +5,35 @@ caller=$PWD
 cd "$(dirname "$0")"
 umask 077
 export VIPA_HOME="${VIPA_HOME:-$HOME/.vipa}"
+if [[ "$VIPA_HOME" != /* ]]; then export VIPA_HOME="$caller/$VIPA_HOME"; fi
 py="$VIPA_HOME/env/bin/python"
 cmd="${1:-help}"
 if [ "$#" -gt 0 ]; then shift; fi
+if [ "$cmd" = mac ]; then
+  cmd="${1:-help}"
+  if [ "$#" -gt 0 ]; then shift; fi
+elif [ -f "$VIPA_HOME/cloud/paired" ]; then
+  case "$cmd" in
+    doctor|check) set -- check "$@"; cmd=cloud;;
+    pair|approve|ping|photo|export-photo|reviews) set -- "$cmd" "$@"; cmd=cloud;;
+    options|restart|setup)
+      echo "VIPA Cloud is paired. See cloud/MIGRATION.md before changing backends. Use ./vipa mac $cmd for the old Mac service." >&2
+      exit 2;;
+  esac
+fi
 case "$cmd" in
+  test) exec ./scripts/test.sh "$@";;
+  cloud)
+    if [ ! -x "$py" ]; then
+      case "${1:-}" in
+        -h|--help) exec python3 -B cloud/admin.py --help;;
+      esac
+      echo 'Cloud setup needs a Python environment. See cloud/MIGRATION.md.' >&2
+      exit 1
+    fi
+    script="$PWD/cloud/admin.py"
+    cd "$caller"
+    exec "$py" "$script" "$@";;
   doctor)
     fail=0
     if [ "$(uname -s)" != Darwin ]; then echo 'Need the Mac that will host VIPA.'; fail=1; fi
@@ -26,7 +51,16 @@ case "$cmd" in
     exit "$fail";;
   setup) exec ./install.sh "$@";;
   help|-h|--help)
-    echo 'Usage: ./vipa doctor | setup [HTTPS_ORIGIN] | options | approve | pair | check | reviews [--enable|--disable] | photo FILE [caption] | export-photo ID FILE | ping | restart | test'
+    cat <<'HELP'
+Usage: ./vipa COMMAND
+  test [server|cloud|app|all]    Run isolated tests (default: server)
+  cloud --help                   Cloud setup, migration and administration
+  mac COMMAND                    Use the Mac backend explicitly
+  doctor | setup [HTTPS_ORIGIN] | options | restart
+  check | approve | pair [APK] | ping | reviews [--enable|--disable]
+  photo FILE [caption] | export-photo ID FILE
+After cloud pairing, shared commands use the cloud backend.
+HELP
     exit 0;;
   restart) exec ./restart.sh;;
 esac
@@ -44,10 +78,13 @@ case "$cmd" in
     echo
     printf '%s\n' "$code" | "$py" server/auth.py
     echo 'Approved. Choose Continue on that page within two minutes.';;
-  pair) "$py" server/check.py; exec ./app/install.sh;;
+  pair)
+    if [ "$#" -gt 1 ]; then echo 'Usage: ./vipa pair [APK]' >&2; exit 2; fi
+    if [ "$#" -eq 1 ] && [[ "$1" != /* ]]; then set -- "$caller/$1"; fi
+    "$py" server/check.py
+    exec ./app/install.sh --mac "$@";;
   check) exec "$py" server/check.py;;
   reviews) exec "$py" server/checkins.py "$@";;
   ping) "$py" server/check.py; exec "$py" server/ping.py;;
-  test) exec "$py" -m pytest -q server;;
   *) echo 'Unknown command. Run ./vipa help.' >&2; exit 2;;
 esac

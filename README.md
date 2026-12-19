@@ -4,16 +4,37 @@
 
 Use the KYF39's microphone or keypad to ask your Dot about a commitment, check today's schedule or log a meal. VIPA keeps answers short and leaves trivia and competition to regular Dots. These rules apply only to requests from VIPA.
 
+## Choose where VIPA runs
+
+- **[VIPA Cloud](cloud/README.md)** keeps the phone working when the Mac sleeps.
+  Cloudflare Workers and one SQLite-backed Durable Object hold your records.
+  Review the data flows and Free limits, then follow the
+  [cloud setup and migration guide](cloud/MIGRATION.md). Connect
+  [Google Tasks](cloud/TASKS.md) to create, rename, schedule, complete or
+  delete a task by voice. Deletion requires a second phone message.
+- **[Mac](INSTALL.md)** keeps records on your Mac and uses ngrok. The Mac
+  must stay awake and online. The setup instructions below cover this option.
+
+Use one active service and one VIPA inbox at a time. The phone controls are
+the same on both. VIPA uses Japan time. Each installation belongs to one owner.
+
+## Work on the code
+
+With uv, Node.js 22.19+ and JDK 17, run `./vipa test all` from the repository
+root. You can test both backends and the phone interface before connecting any
+accounts. The [developer guide](CONTRIBUTING.md) maps the request flow, shared
+database schema, tests and Android build.
+
 ## Life observations
 
 Use a short message to record sleep, meditation, meals, music, creativity,
 mood or time spent on activities. Leave out anything you did not notice.
-The Mac keeps the original words and distinguishes estimates from reported
+VIPA keeps the original words and distinguishes estimates from reported
 values. Use Switch twice to read the day or ask Dot for a private comparison.
 [Observation setup and analysis](server/OBSERVATIONS.md) covers timing, quiet
 hours, edits, data protection and rollback.
 
-## Set up with a Dot
+## Set up the Mac service with a Dot
 
 [Open Dots](https://chatgpt.com/dots) and paste this request. Start with text messages. You can add voice, calendars and scheduled check-ins later.
 
@@ -27,31 +48,11 @@ Verify that sending VIPA ping from the phone returns VIPA pong on the phone.
 If you cannot access my Mac, walk me through the local commands one step at a time.
 ```
 
-### Requirements
+For manual setup, follow [the Mac installation guide](INSTALL.md). It covers
+ngrok, the local service, USB pairing and recovery. Cloud installations use
+[the separate cloud guide](cloud/MIGRATION.md).
 
-- A Mac that stays awake with your account signed in
-- A KYF39 with USB debugging enabled and a USB data cable
-- An ngrok account with a stable HTTPS domain
-- A Dot that supports custom MCP servers with OAuth and event-triggered tasks
-
-VIPA was tested on Android 5.1.1 and uses Japan time. See [the installation guide](INSTALL.md) for setup, recovery and troubleshooting.
-
-### Quick start
-
-Install Git, uv, ngrok and Android platform tools. Sign in to ngrok locally. Run these commands on the Mac that will host VIPA. Replace the example origin with your own.
-
-```sh
-git clone https://github.com/jumang4423/vipa.git
-cd vipa
-./vipa doctor
-./vipa setup https://YOUR-DOMAIN.ngrok-free.dev
-```
-
-1. Add the printed MCP URL in [ChatGPT Plugins](https://chatgpt.com/plugins) with OAuth. Run `./vipa approve` on your Mac while the pairing page is open. Enter its code locally and choose Continue.
-2. Create the [VIPA inbox task](server/DOT.md) once. Confirm it is monitoring in [Scheduled](https://chatgpt.com/scheduled).
-3. Connect one authorized KYF39. Run `./vipa check`, then `./vipa pair`. Allow network use on the handset.
-4. Send **VIPA ping** from **Menu → Text** on the phone. Expect **VIPA pong**. The separate `./vipa ping` command tests the server and Dot without using the handset keyboard.
-5. Optionally run `./vipa options` privately on the Mac to enable voice or calendars. Use [INSTALL.md](INSTALL.md) for daily routines and reminders.
+## Everyday use
 
 ### Fast replies
 
@@ -70,8 +71,8 @@ Regular Dot conversations and shared memory stay separate.
 
 Opening VIPA syncs immediately. When you leave the app it checks for missed
 messages and waits for any outstanding reply. Once idle, the phone wakes for
-one batch about every 30 minutes, day or night. It can check earlier for a
-scheduled Dot run. A late task, weak signal or sleeping Mac can delay delivery.
+one batch about every 10 minutes, day or night. It can check earlier for a
+scheduled Dot run. A late task, weak signal or unavailable service can delay delivery.
 
 Today’s and tomorrow’s plans and synced reminders are saved on the phone.
 Calendar alerts fire locally 30 minutes before the start, even offline.
@@ -80,11 +81,17 @@ Changes and cancellations take effect after a successful sync.
 To change a check, edit Scheduled or ask your Dot. Follow
 [the timing sync instructions](server/DOT.md#keep-the-phones-wake-times-in-sync).
 No phone rebuild is needed. Direct edits may take until a subsequent check to
-reach the Mac.
+reach the phone.
 
 ### What leaves the phone
 
-The app connects over HTTPS through ngrok to a single-owner Mac service. The Mac stores records in SQLite under `~/.vipa`. A lookup answered on the Mac does not start a Dot run. Later Dot turns can include it in the six most recent messages. The event also carries the VIPA policy. Voice sends recordings to Groq for transcription. The plugin can read body records, routines and configured calendar and task data. Review [privacy and access](INSTALL.md#privacy-and-access) before connecting.
+The phone connects to your chosen backend over HTTPS. The Mac stores SQLite
+data under `~/.vipa`. VIPA Cloud stores it in a Durable Object. Voice sends
+recordings to Groq for transcription. Dot can receive up to six recent
+messages, the current request, attached photos and the VIPA rules. The plugin
+can also read records, routines and configured calendars and tasks. Review
+[cloud data flows](cloud/README.md#data-and-external-services) or
+[Mac privacy and access](INSTALL.md#privacy-and-access) before connecting.
 
 ### Phone controls
 
@@ -103,7 +110,8 @@ The phone fetches the latest 16 messages first. Press Up at the top for older on
 | --- | --- |
 | [vipa](vipa) | Setup, diagnostics, pairing and testing |
 | [app/](app/) | Signed APK, Android source and local WebView interface |
-| [server/](server/) | Mac service, MCP, storage and tests |
+| [server/](server/) | Mac service, MCP definitions and shared SQLite schema |
+| [cloud/](cloud/) | Worker, Durable Object, Google Tasks script and migration tools |
 | [criteria](server/criteria.md) and [philosophy](server/philosophy.md) | Rules read by the Dot on each VIPA request |
 | [INSTALL.md](INSTALL.md) | Setup, maintenance, privacy and troubleshooting |
 
@@ -113,9 +121,9 @@ Choose **Menu → Camera** to take a picture or **Menu → Library** to select a
 
 From the Mac, run `./vipa photo "/path/to/image.jpg" "Optional caption"` to queue an image for the paired phone. JPEG, PNG and WebP files up to 16 MB and 24 megapixels are supported. The command prints the photo ID. The current thread's compressed JPEG can be retrieved with `./vipa export-photo PHOTO_ID /path/to/new-file.jpg`. Existing files are never overwritten.
 
-For a phone upload, the event request ID is the photo ID. Dot receives the image with the policy through `vipa_criteria`. Later turns can use `photo_id` in recent history with `vipa_photo(request_id=...)`. A photo reply uses `vipa_reply` with text and either `photo_id` or `photo_base64` (up to 100,000 raw base64 characters). Older text-only Dot connections can prefix the reply text with `[[photo:PHOTO_ID]]` or `[[story:PHOTO_ID]]` for a private 9:16 preview. Use a current or earlier phone upload from this thread. The bridge removes the prefix before delivery. For visible lettering, use `[[story-text:PHOTO_ID]]` or `[[story-top:PHOTO_ID]]` followed only by the requested label (up to 200 characters). These previews require ImageMagick and the local `~/.codex/skills/ig-story/scripts/story.py` helper. Each edit starts from the original upload. The event includes the latest phone upload ID in the current thread even after the original leaves the six-message history. This does not publish to Instagram. The local Codex route receives the current photo as an image attachment.
+For a phone upload, the event request ID is the photo ID. Dot receives the image with the policy through `vipa_criteria`. Later turns can use `photo_id` in recent history with `vipa_photo(request_id=...)`. A photo reply uses `vipa_reply` with text and either `photo_id` or `photo_base64` (up to 100,000 raw base64 characters). Older text-only Dot connections can prefix the reply text with `[[photo:PHOTO_ID]]` or `[[story:PHOTO_ID]]` for a private 9:16 preview. Use a current or earlier phone upload from this thread. The bridge removes the prefix before delivery. For visible lettering, use `[[story-text:PHOTO_ID]]` or `[[story-top:PHOTO_ID]]` followed only by the requested label (up to 200 characters). The Mac backend uses ImageMagick and the local `~/.codex/skills/ig-story/scripts/story.py` helper for lettering. VIPA Cloud renders it with the bundled font. Each edit starts from the original upload. The event includes the latest phone upload ID in the current thread even after the original leaves the six-message history. This does not publish to Instagram. The local Codex route receives the current photo as an image attachment.
 
-The Mac keeps compressed JPEGs alongside message history in SQLite. Clear makes previous photos unavailable through the phone, plugin and export command, but retains the archive. A future Story skill can use the photo ID to fetch or export the same compressed image. Sending a photo does not publish it or grant permission to publish.
+The active backend keeps compressed JPEGs alongside message history in SQLite. Clear makes previous photos unavailable through the phone, plugin and export command, but retains the archive. A future Story skill can use the photo ID to fetch or export the same compressed image. Sending a photo does not publish it or grant permission to publish.
 
 ## Handset font
 

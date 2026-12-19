@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 import actions as a
+from tool_schema import list_tools
 import policy
 import photos
 import auth
@@ -157,22 +158,6 @@ def deliver(m):
     )
 
 
-def schema(model):
-    root = model.model_json_schema()
-    defs = root.pop("$defs", {})
-
-    def expand(x):
-        if isinstance(x, list):
-            return [expand(v) for v in x]
-        if not isinstance(x, dict):
-            return x
-        if "$ref" in x:
-            return expand(defs[x["$ref"].split("/")[-1]])
-        return {k: expand(v) for k, v in x.items() if k not in ("title", "default")}
-
-    return expand(root)
-
-
 def image_block(jpeg):
     return dict(type="image", mimeType="image/jpeg", data=photos.encoded(jpeg))
 
@@ -201,35 +186,7 @@ def rpc(method, p):
             )
         return {}
     if method == "tools/list":
-        return dict(
-            tools=[
-                dict(
-                    name=n,
-                    description=desc,
-                    inputSchema=schema(model),
-                    annotations=dict(
-                        readOnlyHint=model
-                        in (
-                            a.Day,
-                            a.Routine,
-                            a.Range,
-                            a.Criteria,
-                            a.checkins.Schedule,
-                            a.checkins.Review,
-                        ),
-                        destructiveHint=model
-                        in (
-                            a.Change,
-                            a.ChatRecord,
-                            a.checkins.SetReview,
-                            a.sync.Snapshot,
-                        ),
-                        openWorldHint=False,
-                    ),
-                )
-                for n, (model, desc) in a.TOOLS.items()
-            ]
-        )
+        return list_tools()
     if method == "tools/call":
         try:
             name = p["name"]

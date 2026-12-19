@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "tables": {
+    "diary": "id,day,body,rev,deleted",
+    "messages": "seq,key,epoch,role,text,ts,stage,tries,wake",
+    "photos": "seq,jpeg",
+    "photo_sources": "seq,source_key,overlay",
+    "operations": "key,hash,result",
+    "alarms": "key,at,text,sent",
+    "notices": "token,created"
+  },
+  "state": [
+    "check_ids",
+    "epoch",
+    "morning_pending",
+    "review:daily",
+    "review:monthly",
+    "review:weekly",
+    "reviews"
+  ],
+  "files": {
+    "routine": "schedule.json",
+    "notified": "notified.json",
+    "dot_schedule": "dot_schedule.json"
+  }
+}

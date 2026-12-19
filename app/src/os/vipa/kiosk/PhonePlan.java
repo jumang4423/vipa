@@ -14,7 +14,6 @@ import org.json.JSONObject;
 
 /** Private offline plan. Local alarms have a different identity from network wakes. */
 final class PhonePlan {
-    static final long HALF_HOUR = 1800000L;
     private static final String TAG = "VIPA";
 
     private static SharedPreferences prefs(Context c) {
@@ -81,7 +80,7 @@ final class PhonePlan {
                     }
                     edit.putLong("stamp", stamp).putString("alerts", alerts.toString());
                 }
-                // Suppress a second vibration when the Mac later delivers the same alert.
+                // Suppress a second vibration when the server later delivers the same alert.
                 JSONArray messages = response.optJSONArray("messages");
                 for (int i = 0; messages != null && i < messages.length(); i++) {
                     JSONObject m = messages.getJSONObject(i);

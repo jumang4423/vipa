@@ -2,32 +2,41 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const html = fs.readFileSync(__dirname + '/src/os/vipa/kiosk/assets/index.html', 'utf8');
-const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
-new vm.Script(script);
+const assets = __dirname + '/src/os/vipa/kiosk/assets/';
+const html = fs.readFileSync(assets + 'index.html', 'utf8');
 const requests = [], callbacks = [], drawn = [], seen = [];
 let visibility, typing = true;
+const element = {
+  addEventListener() {}, setAttribute() {}, removeAttribute() {},
+  querySelector() { return this; }, cloneNode() { return this; },
+  classList: { contains() { return false; } }
+};
 const ctx = vm.createContext({
   document: {
     hidden: false,
+    getElementById() { return element; },
     addEventListener(name, cb) { if (name === 'visibilitychange') visibility = cb; }
   },
-  window: { vipa: { request(id, path) { requests.push({id, path}); }, seen(seq) { seen.push(seq); } } },
-  since: 12, oldest: 1, busy: false, gen: 0, tick: 0, view: 0, offline: false,
-  panels: { schedule: {}, day: {} }, schedOn: false, healthOn: false,
+  window: {
+    addEventListener() {},
+    vipa: { request(id, path) { requests.push({id, path}); }, seen(seq) { seen.push(seq); } }
+  },
   setTimeout(cb) { callbacks.push(cb); },
+  setInterval() {}
+});
+
+// Load actual assets in page order. Mock only the UI operations unrelated to each test.
+for (const [, file] of html.matchAll(/<script src="([^"]+)"><\/script>/g)) {
+  vm.runInContext(fs.readFileSync(assets + file, 'utf8'), ctx, {filename:file});
+}
+const { updateFlower, addBubble } = ctx;
+Object.assign(ctx,{
+  since: 12, oldest: 1,
   updateFlower() {},
   addBubble(role, text) { drawn.push(text); },
   threadScrolls() { return false; }, bottom() {}, refreshPanels() {},
   showTyping() { typing = true; }, hideTyping() { typing = false; }
 });
-function section(start, end) {
-  const from = script.indexOf(start), to = script.indexOf(end, from);
-  assert.ok(from >= 0 && to > from);
-  vm.runInContext(script.slice(from, to), ctx);
-}
-section("var API=", "var thread =");
-section("function poll(immediate)", "/* ---------- schedule screen");
 ctx.poll();
 assert.match(requests[0].path, /since=12&timeout=230/);
 ctx.document.hidden = true;
@@ -81,8 +90,6 @@ ctx.thread={
   querySelectorAll() {return photos.filter(p=>!p.done);},
   addEventListener() {}
 };
-ctx.window.addEventListener=()=>{};
-section('var fetchingPhoto=', 'var emptyFlower =');
 const offset=requests.length;
 ctx.loadPhoto();
 ctx.loadPhoto();
@@ -123,7 +130,7 @@ ctx.thread.querySelector=()=>null;
 ctx.thread.appendChild=el=>{el.parentNode=ctx.thread;};
 ctx.thread.removeChild=el=>{el.parentNode=null;};
 ctx.document.createElement=()=>({});
-section('function updateFlower()', 'var rec=document');
+Object.assign(ctx, { updateFlower, addBubble });
 ctx.updateFlower();
 assert.equal(ctx.emptyFlower.parentNode,ctx.thread);
 for (const state of ['recordingAt','waitingAt','offline']) {
@@ -158,7 +165,6 @@ deliverToPanel([{seq:17,role:'assistant',text:'Direct reply'}, {seq:18,role:'ass
 assert.deepEqual(badges, ['unread']);
 console.log('Muted and mixed notices passed.');
 
-section('var KINDS =', 'function renderHealth()');
 assert.equal(ctx.healthTitle({kind:'music', fields:{enjoyment:'very_high'}}), 'Music');
 assert.equal(ctx.healthTitle({kind:'meditation'}), 'Meditation');
 assert.equal(ctx.healthTitle({kind:'sensitivity'}), 'Senses');

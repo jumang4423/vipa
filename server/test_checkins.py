@@ -15,9 +15,7 @@ import sync
 
 
 @pytest.fixture(autouse=True)
-def home(tmp_path, monkeypatch):
-    monkeypatch.setattr(s, "ROOT", tmp_path)
-    monkeypatch.setattr(s, "DATA", tmp_path / "data")
+def home(monkeypatch):
     (s.ROOT / "settings.json").write_text(
         s.dump(
             dict(

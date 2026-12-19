@@ -1,0 +1,184 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { database } from './helper.js';
+import { day, iso, shift } from '../src/util.js';
+import { configure, notify, schedule, tick } from '../src/checkins.js';
+import { save } from '../src/sync.js';
+
+function setup(t, time = '07:00', quiet_hours = []) {
+  let at;
+  const setTime = (clock, date = '2026-11-01') => {
+    at = Date.parse(date + 'T' + clock + ':00+09:00');
+  };
+  setTime(time);
+  t.mock.method(Date, 'now', () => at);
+  const db = database();
+  db.set('routine', { items: [], quiet_hours });
+  const send = (reason, text, id = 'vipa:' + day() + ':' + reason, urgent = false) =>
+    db.transaction(() => notify(db, { reason, text, request_id: id, urgent, evidence: 'test' }));
+  const messages = () => db.all('select key,text from messages order by seq');
+  let id = 0;
+  const log = (kind, fields, date = day(), extra = {}) => {
+    const row = {
+      id: String(++id),
+      kind,
+      fields,
+      ts: '10:00',
+      ts_source: 'reported_at',
+      text: 'test',
+      ...extra,
+    };
+    db.run('insert into diary(id,day,body) values(?,?,?)', row.id, date, JSON.stringify(row));
+  };
+  return { db, send, setTime, messages, log };
+}
+
+test('morning check filters supplied questions and rechecks after quiet hours', (t) => {
+  const { db, send, setTime, messages, log } = setup(t, '07:00', [['06:45', '08:30']]);
+  assert.equal(send('morning', '晴れ', 'vipa:2026-10-31:morning'), 'silent');
+  assert.equal(send('morning', '雨です。\n眠れましたか？'), 'deferred');
+  assert.match(send('morning', '再送'), /^duplicate/);
+  setTime('08:29');
+  log('sleep', { duration_hours: 7 });
+  tick(db);
+  assert.equal(messages().length, 0);
+  setTime('08:30');
+  tick(db);
+  tick(db);
+  assert.deepEqual(
+    messages().map((m) => m.text),
+    ['雨です。'],
+  );
+  assert.equal(db.get('morning_pending'), null);
+});
+
+test('morning asks about unreported sleep and ignores expired deferred requests', (t) => {
+  const { db, send, setTime, messages } = setup(t, '07:00', [['07:00', '08:00']]);
+  assert.equal(send('morning', '晴れ'), 'deferred');
+  setTime('09:01');
+  tick(db);
+  assert.equal(messages().length, 0);
+  assert.equal(db.get('morning_pending'), null);
+  db.set('routine', { items: [] });
+  setTime('07:00', '2026-11-02');
+  assert.equal(send('morning', '晴れ'), 'queued');
+  assert.equal(messages()[0].text, '晴れ\n昨夜はどのくらい眠れましたか？');
+});
+
+test('meal check respects late, bundled, skipped meals and distinguishes snacks', (t) => {
+  const { log, send, messages, setTime } = setup(t, '14:01');
+  log('meal', { type: 'breakfast', skipped: true });
+  log('meal', { type: 'snack' });
+  assert.equal(send('meal_check', '朝食と昼食'), 'queued');
+  assert.equal(messages()[0].text, '昼食は何を食べましたか？');
+  setTime('14:10', '2026-11-02');
+  log('meal', {}, day(), { text: '朝食、遅めの昼食' });
+  assert.equal(send('meal_check', '朝食と昼食'), 'silent');
+  setTime('14:00', '2026-11-03');
+  log('meal', {}, day(), { ts_source: null, ts: '12:00' });
+  assert.equal(send('meal_check', '朝食と昼食'), 'queued');
+  assert.equal(messages().at(-1).text, '朝食は何を食べましたか？');
+});
+
+test('late, quiet, pending and post-dinner checks are suppressed', (t) => {
+  const { db, send, setTime, log, messages } = setup(t, '14:30', [['18:45', '20:15']]);
+  assert.equal(send('meal_check', '朝食'), 'silent');
+  setTime('18:00');
+  log('meal', { type: 'lunch', skipped: true });
+  assert.equal(send('nutrition', '食事'), 'silent');
+  log('meal', { type: 'dinner' });
+  assert.equal(send('nutrition', '食事'), 'silent');
+  setTime('19:00');
+  assert.equal(send('evening', '気分は？', undefined, true), 'silent');
+  setTime('18:05', '2026-11-02');
+  log('meal', { type: 'breakfast' });
+  db.post('pending', 'user', 'edit', 'waiting');
+  assert.equal(send('nutrition', '食事'), 'silent');
+  db.run("update messages set stage='done'");
+  assert.equal(send('nutrition', '食事'), 'queued');
+  assert.equal(messages().length, 2);
+});
+
+test('evening asks one optional question, respecting yesterday and the latest reports', (t) => {
+  const { send, messages, setTime, log } = setup(t, '19:00');
+  const mood = '今日はどんな気分でしたか？';
+  const music = '今日、音楽はどんなふうに聞こえましたか？';
+  const text = mood + '\n' + music;
+  assert.equal(send('evening', text), 'queued');
+  assert.equal(messages()[0].text, text);
+  assert.match(send('evening', 'other'), /^duplicate/);
+  setTime('19:00', '2026-11-02');
+  assert.equal(send('evening', text), 'queued');
+  assert.equal(messages()[1].text, mood);
+  setTime('19:00', '2026-11-03');
+  log('music', { enjoyment: 'high' });
+  log('mood', { mood: 'neutral' });
+  assert.equal(send('evening', text), 'silent');
+  setTime('19:00', '2026-11-04');
+  log('mood', { mood: 'neutral' });
+  assert.equal(send('evening', text), 'queued');
+  assert.equal(messages().at(-1).text, music);
+});
+
+test('synced times, off days, missing and paused checks never start an independent timer', (t) => {
+  const { db, send, messages, setTime } = setup(t, '13:00');
+  db.set('check_ids', { meal_check: 'meal' });
+  for (const [i, tasks] of [
+    [],
+    [{ id: 'meal', time: '13:00', weekdays: [1] }],
+    [{ id: 'meal', next_run_at: '2026-11-02T13:00:00+09:00' }],
+    [{ id: 'meal', time: '13:00' }],
+  ].entries()) {
+    setTime('13:0' + i);
+    save(db, { observed_at: iso(), complete: true, tasks });
+    tick(db);
+    assert.equal(messages().length, 0);
+    assert.equal(send('meal_check', '朝食'), i === 3 ? 'queued' : 'silent');
+  }
+});
+
+test('notifications isolate chat and review changes, deduplicate request and body, and block comparisons', (t) => {
+  const { db, send, messages } = setup(t);
+  for (const id of ['chat:owner-001', 'schedule:owner-001']) {
+    assert.throws(() => send('deadline', 'test', id), /cannot send/);
+  }
+  assert.equal(send('commitment', 'ＦＯＬＬＯＷＥＲＳ 300', 'bad'), 'silent');
+  assert.equal(send('deadline', 'Call by noon', 'one', true), 'queued');
+  assert.match(messages()[0].key, /^urgent:notice:/);
+  assert.match(send('deadline', 'CALL   by noon', 'two'), /^duplicate/);
+  assert.match(send('deadline', 'edited body', 'one'), /^duplicate/);
+  db.post('daily:' + day() + ':7', 'assistant', 'legacy');
+  assert.match(send('morning', 'test'), /^duplicate/);
+  for (const id of ['probe-a', 'probe-b'])
+    assert.equal(send('deadline', 'VIPA · Delivery test', id), 'queued');
+});
+
+test('settings use optimistic concurrency and daily/monthly reviews stay private', (t) => {
+  const { db, setTime, messages } = setup(t, '17:01');
+  assert.equal(schedule(db).local_reviews.rev, 0);
+  assert.throws(() => configure(db, { rev: 0, period: 'daily' }), /Specify/);
+  assert.throws(() => configure(db, { rev: 0, period: 'daily', time: '25:00' }), /Invalid/);
+  for (const [rev, period] of ['daily', 'weekly', 'monthly'].entries()) {
+    const params = { rev, period, enabled: true };
+    assert.equal(configure(db, params).rev, rev + 1);
+    assert.throws(() => configure(db, params), /again/);
+  }
+  tick(db);
+  assert.equal(db.all('select * from review_cache').length, 2);
+  setTime('21:00');
+  tick(db);
+  tick(db);
+  assert.equal(db.all('select * from review_cache').length, 3);
+  assert.deepEqual(messages(), []);
+});
+
+for (const time of ['17:02', '19:00'])
+  test('weekly highlight exactly once if timely at ' + time, (t) => {
+    const { db, log, messages } = setup(t, time);
+    configure(db, { rev: 0, enabled: true, period: 'weekly' });
+    for (let ago = 0; ago < 21; ago++) log('music', { creative_motivation: ago < 7 }, shift(day(), -ago));
+    tick(db);
+    tick(db);
+    assert.equal(messages().length, time === '17:02' ? 1 : 0);
+    if (messages().length) assert.match(messages()[0].text, /7日中7日/);
+  });

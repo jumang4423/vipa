@@ -116,6 +116,60 @@ test('rescheduling frees only the unsent reservation, including before the next 
   );
 });
 
+for (const mode of ['early', 'before tick', 'overlapping window', 'legacy']) {
+  test('moving a quiet morning frees only the unsent request, ' + mode, (t) => {
+    const { db, send, setTime, messages } = setup(t, '06:58', [['07:00', '08:30']]);
+    db.set('check_ids', { morning: 'wake' });
+    const move = (time) => save(db, { complete: true, observed_at: iso(), tasks: [{ id: 'wake', time }] });
+    move('07:00');
+    if (mode !== 'early') setTime('07:06');
+    assert.equal(send('morning', '古い'), 'deferred');
+    setTime('07:07');
+    tick(db);
+    const pending = db.get('morning_pending');
+    assert.ok(pending);
+    if (mode === 'legacy') {
+      delete pending.scheduled_at;
+      db.set('morning_pending', pending);
+    }
+    setTime('07:10');
+    const overlap = mode === 'overlapping window';
+    move(overlap ? '07:05' : '09:00');
+    if (mode !== 'before tick') tick(db);
+    if (!overlap) setTime('09:00');
+    assert.equal(send('morning', '新しい'), overlap ? 'deferred' : 'queued');
+    setTime('09:01');
+    tick(db);
+    assert.equal(db.get('morning_pending'), null);
+    move('09:02');
+    setTime('09:02');
+    assert.match(send('morning', '再送'), /^duplicate/);
+    assert.deepEqual(
+      messages().map((m) => m.text),
+      ['新しい\n昨夜はどのくらい眠れましたか？'],
+    );
+  });
+}
+
+test('a late quiet morning survives an unchanged schedule sync and is cancelled by clearing', (t) => {
+  const { db, send, setTime, messages } = setup(t, '07:12', [['07:00', '08:30']]);
+  db.set('check_ids', { morning: 'wake' });
+  const sync = (time) => save(db, { complete: true, observed_at: iso(), tasks: [{ id: 'wake', time }] });
+  sync('07:00');
+  assert.equal(send('morning', '晴れ'), 'deferred');
+  setTime('07:14');
+  sync('07:00');
+  assert.match(send('morning', '再送'), /^duplicate/);
+  tick(db);
+  assert.equal(db.get('morning_pending').text, '晴れ');
+  clearThread(db);
+  setTime('08:30');
+  sync('08:30');
+  assert.match(send('morning', '再送'), /^duplicate/);
+  tick(db);
+  assert.deepEqual(messages(), []);
+});
+
 test('early checks cannot reach into tomorrow or extend the morning deadline', (t) => {
   const { db, send, setTime, messages } = setup(t, '06:59');
   assert.equal(send('morning', '晴れ'), 'deferred');

@@ -12,16 +12,22 @@ export function writable(db) {
   return !!db.get('tasksKey') && now() - db.get('tasksPollAt', 0) < 3 * 60_000;
 }
 
+function sameTask(a, b) {
+  return (
+    a.title === b.title &&
+    (a.due ?? null) === (b.due ?? null) &&
+    (a.deadline ?? null) === (b.deadline ?? null)
+  );
+}
+
 function findTarget(snapshot, change) {
   if (!snapshot.open) throw new Error('Google Tasks unavailable');
   const rows = change.action === 'delete' ? snapshot.open.concat(snapshot.recent ?? []) : snapshot.open;
   const matches = rows.filter((item) => item.ref === change.ref && !item.readonly);
   if (!change.ref || matches.length !== 1) throw new Error('Read the current task reference again');
   const task = matches[0];
-  const identical = rows.filter(
-    (other) => other.title === task.title && other.due === task.due && other.deadline === task.deadline,
-  );
-  if (identical.length > 1) throw new Error('Ambiguous tasks. Ask which one before changing anything');
+  if (rows.some((other) => other !== task && sameTask(other, task)))
+    throw new Error('Ambiguous tasks. Ask which one before changing anything');
   return task;
 }
 
@@ -48,16 +54,11 @@ export function queueTask(db, row, args, snapshot) {
     if (!change.title || /[\u0000-\u001f]/.test(change.title)) throw new Error('Invalid title');
   }
   const target = change.action === 'create' ? null : findTarget(snapshot, change);
-  if (
-    change.action === 'create' &&
-    snapshot.open.some(
-      (item) =>
-        item.title === change.title &&
-        (item.deadline ?? null) === (change.deadline ?? null) &&
-        item.due === (change.due ?? null),
-    )
-  )
-    throw new Error('A matching task already exists');
+  if (change.action === 'create' || change.action === 'edit') {
+    const updated = { ...target, ...change };
+    if (snapshot.open.some((item) => item !== target && sameTask(item, updated)))
+      throw new Error('A matching task already exists');
+  }
   if (change.action === 'delete') {
     if (db.one("SELECT 1 FROM messages WHERE epoch=? AND seq>? AND role='user'", row.epoch, row.seq))
       throw new Error('Newer phone turn already received');

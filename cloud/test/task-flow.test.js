@@ -145,6 +145,43 @@ test('an edit uses the routine ref, preserving explicit clears and omitted field
   assert.match(replies()[0], /変更|更新|編集/);
 });
 
+test('edits cannot make two open tasks indistinguishable by title and dates', async (t) => {
+  const { ask, task, post, pull, advance } = await setup(t);
+  const target = { ...open, deadline: '2028-03-01' };
+  const edit = { action: 'edit', ref: target.ref };
+  advance(1000);
+  await post('push', {
+    as_of: iso(),
+    open: [
+      target,
+      { ...target, ref: 'c'.repeat(24), due: '2028-02-28' },
+      { ...target, ref: 'd'.repeat(24), due: null },
+      { ...open, ref: 'e'.repeat(24) },
+      { title: '請求書を送る', due: target.due, deadline: target.deadline, readonly: true },
+    ],
+  });
+  ask('見積書を送る予定日を変更して');
+  for (const update of [
+    { due: '2028-02-28' },
+    { due: null },
+    { deadline: null },
+    { title: ' 請求書を送る ' },
+  ])
+    await assert.rejects(task({ ...edit, ...update }), /matching task/);
+  assert.deepEqual(await pull(), {});
+  await task({ ...edit, due: '2028-02-28', deadline: null });
+  const { id, ...job } = (await pull()).job;
+  assert.deepEqual(job, { ...edit, due: '2028-02-28', deadline: null });
+});
+
+test('a matching create is refused but editing the task itself is allowed', async (t) => {
+  const { ask, task, pull } = await setup(t);
+  ask('見積書を送る予定を2月29日にして');
+  await assert.rejects(task({ action: 'create', title: open.title, due: open.due }), /matching task/);
+  await task({ action: 'edit', ref: open.ref, due: open.due });
+  assert.equal((await pull()).job.ref, open.ref);
+});
+
 test('a failed reply transaction rolls back both result and snapshot, without reissuing work', async (t) => {
   const { db, ask, task, routine, advance, pull, post, stage, replies } = await setup(t);
   ask('見積書を送るタスクを完了にして');

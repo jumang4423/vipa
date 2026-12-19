@@ -247,26 +247,32 @@ def deliver(c, request, key, token):
         save(c, "early_checks", early)
         result = "deferred"
     else:
-        result = release(c, reason, item, now)
+        result = release(c, reason, item, now, due)
     if result != "silent":
         c.execute("insert into notices values(?,?)", (token, now.timestamp()))
     return result
 
 
-def release(c, reason, item, now):
+def release(c, reason, item, now, due):
     routine = s.schedule(str(now.date()), [])
     if routine.get("routine_status") or s.pending(c):
         return "silent"
     if s.quiet(now, routine) or s.quiet(dt.datetime.fromisoformat(item["at"]), routine):
         if reason != "morning":
             return "silent"
-        save(c, "morning_pending", item)
+        save(c, "morning_pending", {**item, "scheduled_at": due.isoformat()})
         return "deferred"
     text = compose(c, reason, item["text"], now)
     if not text:
         return "silent"
     s.post(c, item["key"], "assistant", text[:180])
     return "queued"
+
+
+def free_reservation(c, now, reason):
+    # A replacement run can use today's ID only if still unsent.
+    token = s.digest(f"vipa:{now.date()}:{reason}")
+    c.execute("delete from notices where token=?", (token,))
 
 
 def reconcile_early(c, now, *, release_due):
@@ -278,13 +284,11 @@ def reconcile_early(c, now, *, release_due):
             continue
         due, task_id = scheduled(c, reason, now)
         if item["task_id"] != task_id or due != start:
-            # A replacement run can use today's ID only if still unsent.
-            token = s.digest(f"vipa:{now.date()}:{reason}")
-            c.execute("delete from notices where token=?", (token,))
+            free_reservation(c, now, reason)
         elif not release_due or now < start:
             waiting[reason] = item
         elif now - start < window(reason):
-            release(c, reason, item, now)
+            release(c, reason, item, now, due)
     if early != waiting:
         if waiting:
             save(c, "early_checks", waiting)
@@ -292,20 +296,28 @@ def reconcile_early(c, now, *, release_due):
             c.execute("delete from state where k='early_checks'")
 
 
-def resume(c, now):
+def reconcile_morning(c, now, *, release_due):
     item = state(c, "morning_pending")
     if not item:
         return
     start = dt.datetime.fromisoformat(item["at"])
     due, task_id = scheduled(c, "morning", now)
-    if (
+    current = (
         item["epoch"] == s.epoch(c)
-        and item.get("task_id", task_id) == task_id
         and start.date() == now.date()
-        and start <= now < start + dt.timedelta(hours=2)
-        and due is not None
-        and dt.timedelta() <= start - due < window("morning")
-    ):
+        and item["key"] == f"daily:{now.date()}:morning"
+    )
+    # Older reservations recorded only the time the request arrived.
+    same_time = (
+        due == dt.datetime.fromisoformat(item["scheduled_at"])
+        if "scheduled_at" in item
+        else due is not None and dt.timedelta() <= start - due < window("morning")
+    )
+    if current and (item.get("task_id", task_id) != task_id or not same_time):
+        free_reservation(c, now, "morning")
+    elif current and start <= now < start + dt.timedelta(hours=2):
+        if not release_due:
+            return
         routine = s.schedule(str(now.date()), [])
         if routine.get("routine_status") or s.quiet(now, routine) or s.pending(c):
             return
@@ -320,7 +332,7 @@ def tick():
     day = str(now.date())
     with s.db(True) as c:
         reconcile_early(c, now, release_due=True)
-        resume(c, now)
+        reconcile_morning(c, now, release_due=True)
         for period, job in plan(c)["jobs"].items():
             if (
                 not job["enabled"]

@@ -142,13 +142,13 @@ function inWindow(reason, elapsed) {
   return elapsed >= 0 && elapsed < (reason === 'morning' ? 15 : 30) * MINUTE;
 }
 
-function publish(db, reason, item, at) {
+function publish(db, reason, item, at, scheduled) {
   const date = day(at);
   const settings = routine(db, date, { events: [] });
   if (settings.routine_status || hasPending(db)) return 'silent';
   if (quiet(at, settings) || quiet(Date.parse(item.at), settings)) {
     if (reason !== 'morning') return 'silent';
-    db.set('morning_pending', item);
+    db.set('morning_pending', { ...item, scheduled_at: iso(scheduled) });
     return 'deferred';
   }
   const body = compose(db, reason, item.text, date);
@@ -162,7 +162,7 @@ function deliver(db, { reason, text, request_id }, key, at) {
   const id = db.get('check_ids', {})[reason] ?? null;
   const scheduled = scheduledAt(db, reason, at, id);
   const item = { key, text, at: iso(at), epoch: db.epoch(), task_id: id };
-  if (inWindow(reason, at - scheduled)) return publish(db, reason, item, at);
+  if (inWindow(reason, at - scheduled)) return publish(db, reason, item, at, scheduled);
   if (!(scheduled > at && scheduled <= at + 10 * MINUTE && day(scheduled) === day(at))) return 'silent';
   // Scheduled can start early. Keep the proposal, not a precomposed message.
   item.at = iso(scheduled);
@@ -177,6 +177,7 @@ export function notify(db, params) {
   const at = now();
   const daily = DAILY.includes(reason);
   if (daily) reconcileEarly(db, at, false);
+  if (reason === 'morning') reconcileMorning(db, at, false);
   const token = digest(request_id);
   if (db.one('select 1 from notices where token=?', token)) return DUPLICATE;
   const normalized = text.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ');
@@ -229,7 +230,7 @@ function reconcileEarly(db, at, release) {
       db.run('delete from notices where token=?', digest('vipa:' + day(at) + ':' + reason));
     } else if (current) {
       if (!release || at < start) continue;
-      if (inWindow(reason, at - start)) publish(db, reason, item, at);
+      if (inWindow(reason, at - start)) publish(db, reason, item, at, start);
     }
     delete checks[reason];
     changed = true;
@@ -239,20 +240,23 @@ function reconcileEarly(db, at, release) {
   else db.run("delete from state where k='early_checks'");
 }
 
-function resume(db, at) {
+function reconcileMorning(db, at, release) {
   const item = db.get('morning_pending');
   if (!item) return;
   const start = Date.parse(item.at);
   const date = day(at);
   const id = db.get('check_ids', {}).morning ?? null;
-  if (
-    item.epoch === db.epoch() &&
-    (!Object.hasOwn(item, 'task_id') || item.task_id === id) &&
-    start <= at &&
-    at < start + 120 * MINUTE &&
-    day(start) === date &&
-    inWindow('morning', start - scheduledAt(db, 'morning', at, id))
-  ) {
+  const scheduled = scheduledAt(db, 'morning', at, id);
+  const current =
+    item.epoch === db.epoch() && day(start) === date && item.key === 'daily:' + date + ':morning';
+  // Older reservations stored only the arrival time, which can be up to 15 minutes late.
+  const sameTime = item.scheduled_at
+    ? Date.parse(item.scheduled_at) === scheduled
+    : inWindow('morning', start - scheduled);
+  if (current && (!sameTime || (Object.hasOwn(item, 'task_id') && item.task_id !== id))) {
+    db.run('delete from notices where token=?', digest('vipa:' + date + ':morning'));
+  } else if (current && start <= at && at < start + 120 * MINUTE) {
+    if (!release) return;
     const settings = routine(db, date, { events: [] });
     if (settings.routine_status || quiet(at, settings) || hasPending(db)) return;
     const text = compose(db, 'morning', item.text, date);
@@ -265,7 +269,7 @@ export function tick(db) {
   const at = now();
   const date = day(at);
   reconcileEarly(db, at, true);
-  resume(db, at);
+  reconcileMorning(db, at, true);
   for (const [period, job] of Object.entries(plan(db).jobs)) {
     if (
       !job.enabled ||

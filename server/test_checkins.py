@@ -102,10 +102,18 @@ def test_morning_sleep_skip_and_stale_suppression(monkeypatch):
     assert response.json()["messages"][0]["quiet"]
 
 
-def test_deferred_morning_rechecks_sleep_after_restart(monkeypatch):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_deferred_morning_rechecks_sleep_after_restart(monkeypatch, legacy):
     routine(["06:45", "08:30"])
+    clock(monkeypatch, "07:05")
     assert send("morning", "小雨です。") == "deferred"
     assert not messages()
+    if legacy:
+        with s.db(True) as c:
+            item = checkins.state(c, "morning_pending")
+            item.pop("scheduled_at", None)
+            item.pop("task_id", None)
+            checkins.save(c, "morning_pending", item)
     s.init()
     assert send("morning", "小雨です。").startswith("duplicate")
     clock(monkeypatch, "08:29")
@@ -177,7 +185,11 @@ def test_early_check_cannot_reserve_tomorrows_slot(monkeypatch):
     assert send("evening", checkins.MOOD) == "queued"
 
 
-def test_move_only_frees_an_unsent_reservation(monkeypatch):
+@pytest.mark.parametrize(
+    "move_at, next_tick",
+    [("06:59", "07:00"), ("07:10", "07:45"), ("07:10", None)],
+)
+def test_move_only_frees_an_unsent_reservation(monkeypatch, move_at, next_tick):
     def move(at):
         with s.db(True) as c:
             checkins.save(c, "check_ids", {"morning": "wake"})
@@ -192,17 +204,45 @@ def test_move_only_frees_an_unsent_reservation(monkeypatch):
     clock(monkeypatch, "06:55")
     move("07:00")
     assert send("morning", "古い") == "deferred"
-    clock(monkeypatch, "06:59")
+    if move_at == "07:10":
+        routine(["07:00", "07:45"])
+        clock(monkeypatch, "07:00")
+        checkins.tick()
+        with s.db() as c:
+            assert checkins.state(c, "morning_pending")
+    clock(monkeypatch, move_at)
     move("08:00")
-    clock(monkeypatch, "07:00")
-    checkins.tick()
+    if next_tick:
+        clock(monkeypatch, next_tick)
+        checkins.tick()
     assert not messages()
     clock(monkeypatch, "08:00")
     assert send("morning", "新しい") == "queued"
+    checkins.tick()
     move("08:30")
     clock(monkeypatch, "08:30")
     assert send("morning", "再送").startswith("duplicate")
-    assert len(messages()) == 1
+    assert [m["text"] for m in messages()] == ["新しい\n" + checkins.MORNING]
+
+
+def test_quiet_morning_moved_within_late_window(monkeypatch):
+    routine(["07:00", "08:30"])
+    with s.db(True) as c:
+        checkins.save(c, "check_ids", {"morning": "wake"})
+    clock(monkeypatch, "07:08")
+    assert send("morning", "古い") == "deferred"
+    assert send("morning", "再送").startswith("duplicate")
+    clock(monkeypatch, "07:10")
+    call(
+        "sync_schedule",
+        complete=True,
+        observed_at=s.now().isoformat(),
+        tasks=[{"id": "wake", "time": "07:05"}],
+    )
+    assert send("morning", "新しい") == "deferred"
+    clock(monkeypatch, "08:30")
+    checkins.tick()
+    assert [m["text"] for m in messages()] == ["新しい\n" + checkins.MORNING]
 
 
 def test_overlapping_early_checks_recheck_records_independently(monkeypatch):

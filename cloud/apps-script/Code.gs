@@ -210,11 +210,15 @@ function applyTask_(props, job, post) {
     const complete = job.action === 'complete';
     const before = readTasks_(props, job.ref);
     const target = before.target;
-    if (create && before.snapshot.open.some(row => row.title === job.title &&
-        row.due === (job.due || null) && (row.deadline || null) === (job.deadline || null)))
-      return {status: 'stale', snapshot: before.snapshot};
     if (!create && (!target || (target.completed && !remove)))
       return {status: 'stale', snapshot: before.snapshot};
+    if (create || job.action === 'edit') {
+      const original = target && target.row;
+      const next = {...original, ...job};
+      if (before.snapshot.open.some(row => row !== original && row.title === next.title &&
+          row.due === (next.due || null) && (row.deadline || null) === (next.deadline || null)))
+        return {status: 'stale', snapshot: before.snapshot};
+    }
 
     const options = {method: create ? 'post' : remove ? 'delete' : 'patch'};
     if (target) {

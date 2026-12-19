@@ -358,6 +358,34 @@ test('create re-reads every page and refuses a newly arrived exact match before 
   assert.equal(f.run({ action: 'create', title, due: '2030-05-01', deadline: '2030-05-02' }).status, 'ok');
 });
 
+test('edit checks the resulting title and dates against fresh Google pages before commit', () => {
+  const dates = { due: '2030-05-01T00:00:00Z', deadline: { date: { year: 2030, month: 5, day: 2 } } };
+  for (const [edit, other] of [
+    [{ title: '買い物' }, { title: '買い物' }],
+    [{ due: '2030-05-03' }, { due: '2030-05-03T00:00:00Z' }],
+    [{ deadline: null }, { deadline: null }],
+    [
+      { due: null, deadline: null },
+      { due: null, deadline: null },
+    ],
+  ]) {
+    const item = task('one', dates);
+    const f = fixture([item]);
+    f.paginate = true;
+    f.tick();
+    f.items.push(task('two', { title: item.title, ...dates, ...other }));
+    const result = f.run({ action: 'edit', ref: ref(item), ...edit });
+    assert.equal(result.status, 'stale');
+    assert.equal(result.snapshot.open.length, 2);
+    assert.equal(f.writes.length, 0);
+    assert.ok(!f.calls.some((c) => c.path === 'commit'));
+  }
+  const item = task('one', dates);
+  const f = fixture([item, task('two', { title: item.title, due: dates.due })]);
+  assert.equal(f.run({ action: 'edit', ref: ref(item), due: '2030-05-01' }).status, 'ok');
+  assert.equal(f.writes.length, 1);
+});
+
 test('each mutation needs one affirmative commit after reading Google and immediately before writing', () => {
   for (const action of ['create', 'edit', 'complete', 'delete']) {
     const item = task('one');

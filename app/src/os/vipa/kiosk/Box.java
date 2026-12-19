@@ -108,7 +108,7 @@ final class Box {
                 return;
             notify(ctx, text.toString());
         } catch (Throwable t) {
-            Log.i(TAG, "consume FAIL " + t);
+            Log.i(TAG, "consume FAIL " + t.getClass().getSimpleName());
         }
     }
 
@@ -145,7 +145,7 @@ final class Box {
                 one = one.substring(0, 70) + "…";
 
             Notification.Builder nb = new Notification.Builder(ctx)
-                                          .setSmallIcon(android.R.drawable.ic_dialog_info)
+                                          .setSmallIcon(R.drawable.vipa_notice)
                                           .setContentTitle("vipa")
                                           .setContentText(one)
                                           .setStyle(new Notification.BigTextStyle().bigText(text))
@@ -171,7 +171,7 @@ final class Box {
             }
             Log.i(TAG, "notified");
         } catch (Throwable t) {
-            Log.i(TAG, "notify FAIL " + t);
+            Log.i(TAG, "notify FAIL " + t.getClass().getSimpleName());
         }
     }
 

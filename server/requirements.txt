@@ -60,3 +60,4 @@ tzdata==2026.6
     # via python-dateutil
 uvicorn==0.56.0
     # via -r server/requirements.in
+pillow==13.0.0

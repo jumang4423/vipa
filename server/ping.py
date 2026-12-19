@@ -7,7 +7,8 @@ import store as s
 
 
 def main():
-    key = s.uid()
+    # A Mac diagnostic must not wake the owner during meditation or sleep.
+    key = ("probe-" if s.quiet(s.now(), s.schedule(s.day(), [])) else "") + s.uid()
     cfg = s.conf()
     response = httpx.post(
         cfg["url"] + "/api/in",

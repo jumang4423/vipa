@@ -1,11 +1,12 @@
+@font-face{font-family:Misaki;src:url("misaki_gothic.ttf") format("truetype")}
+code,pre,kbd,samp{font-family:inherit}
 html,body{margin:0;height:100%;overflow:hidden;background:#070a0b;color:#f1f4f3;
- font:16px/1.48 sans-serif;-webkit-user-select:none;-webkit-text-size-adjust:none}
-svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8;
- stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
+ font:18px/1.44 Misaki,sans-serif;-webkit-user-select:none;-webkit-text-size-adjust:none}
+svg{width:22px;height:22px;fill:currentColor;shape-rendering:crispEdges;vertical-align:middle}
 header{height:34px;line-height:34px;margin:0 12px;color:#677370}
-#tabs svg{margin-right:11px}
-.p0 svg:first-child,.p1 svg:nth-child(2),.p2 svg:last-child{color:#aff3d8;stroke-width:2.3}
-#clock{float:right;font:15px/34px sans-serif;white-space:pre;color:#c5cdc9}
+#tabs svg{margin-right:7px}
+.p0 svg:first-child,.p1 svg:nth-child(2),.p2 svg:last-child{color:#aff3d8}
+#clock{float:right;font-size:1rem;line-height:34px;white-space:pre;color:#c5cdc9}
 .thread,.health,.sched{position:absolute;top:35px;bottom:64px;left:0;right:0;
  padding:8px 12px;overflow-y:auto;overflow-x:hidden}
 .thread{display:flex;flex-direction:column}
@@ -14,30 +15,34 @@ header{height:34px;line-height:34px;margin:0 12px;color:#677370}
 .me{align-self:flex-end;background:#1b3930;border-radius:10px 10px 1px 10px;
  color:#dbf8e8;padding:7px 10px;max-width:84%;white-space:pre-wrap}
 .ai{align-self:flex-start}
-.b p,.b pre,.b ul,.b ol,.b h3{margin:0 0 5px;font-size:16px}
+.b p,.b pre,.b ul,.b ol,.b h3{margin:0 0 5px;font-size:1rem}
 .b ul,.b ol{padding-left:19px}.b pre{white-space:pre-wrap}
 .b a{color:#a9e4c9}
 .rec,.typing,.health,.sched{display:none}
 .health.on,.sched.on{display:block}
 .typing.on{display:flex;align-items:center;color:#aff3d8;min-height:30px}
-#elapsed,#typing-text{font:16px monospace}
+#elapsed,#typing-text{font-size:1rem}
 #elapsed{color:#ffac8a;margin-right:7px}
-.flower{fill:currentColor;stroke:none;width:25px;height:25px;margin-right:9px;
- -webkit-animation:bloom 4s linear infinite;animation:bloom 4s linear infinite}
+.empty-flower{position:absolute;top:50%;left:50%;width:78px;height:78px;
+ margin:-39px 0 0 -39px;color:#aff3d8;pointer-events:none}
+.empty-flower path:nth-child(2){fill:#63b69b}
+.flower{width:26px;height:26px;margin-right:9px}
+.flower path:nth-child(-n+2){-webkit-animation:bloom 1.6s steps(4) infinite alternate;animation:bloom 1.6s steps(4) infinite alternate}
+.flower path:nth-child(2){-webkit-animation-delay:-1.6s;animation-delay:-1.6s}
 .offline .flower{display:none}
-@-webkit-keyframes bloom{to{-webkit-transform:rotate(360deg)}}
-@keyframes bloom{to{transform:rotate(360deg)}}
+@-webkit-keyframes bloom{from{opacity:.35}to{opacity:1}}
+@keyframes bloom{from{opacity:.35}to{opacity:1}}
 .rec.on{display:flex;align-self:flex-end;align-items:center;padding:5px}
-.rec i{width:3px;margin-left:3px;background:#ff936d;border-radius:2px;height:8px}
-.rec i:nth-child(even){height:15px}.rec i:nth-child(3){height:23px}
+.rec i{width:4px;margin-left:2px;background:repeating-linear-gradient(#ff936d 0,#ff936d 4px,transparent 4px,transparent 6px);height:10px}
+.rec i:nth-child(even){height:16px}.rec i:nth-child(3){height:22px}
 .it{display:flex;padding:8px 0;border-top:1px solid #202925}
 .it:first-child{border-top:none}
-.it .t{color:#a8b7b0;width:50px;font-size:13px;padding-top:2px}
+.it .t{color:#a8b7b0;width:55px;font-size:.833rem;padding-top:2px}
 .it .sb{flex:1;min-width:0;word-wrap:break-word}
 .ti{line-height:1.4}
-.no{font-size:13px;color:#a9b5b0;margin-top:2px}
-.health .no{font-size:16px;color:#f0f4f1}
-.health .ti{color:#a9e4c9;font-size:14px}
+.no{font-size:.833rem;color:#a9b5b0;margin-top:2px}
+.health .no{font-size:1rem;color:#f0f4f1}
+.health .ti{color:#a9e4c9;font-size:.889rem}
 .health .ti:empty{display:none}
 .sched .it{padding:6px 0}
 .sched .cal{background:#162e43;border-radius:6px;padding:6px}
@@ -51,5 +56,9 @@ header{height:34px;line-height:34px;margin:0 12px;color:#677370}
 .sched .cal.cur{background:#204563;box-shadow:inset 3px 0 #aff3d8}
 .sched .cal.orange.cur{background:#854412}
 .sched .cur .ti,.sched .cur .t{color:#d6ffeb}
-.sched .cur .ti{font-size:17px}
-.unread svg:first-child{color:#aff3d8;fill:#aff3d8}
+.sched .cur .ti{font-size:1.06rem}
+.new{display:none}
+.unread svg:first-child{color:#aff3d8}
+.unread .new{display:block}
+.unread .dots{fill:#070a0b}
+.b .photo{display:block;width:210px;max-width:100%;height:220px;object-fit:contain;background:#090909;border-radius:6px;margin-bottom:5px}

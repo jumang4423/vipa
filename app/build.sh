@@ -19,9 +19,11 @@ chosen=[r for r in roots if any(name in r.splitlines()[0] for name in ('ISRG Roo
 assert chosen
 Path(sys.argv[1]+'/roots.pem').write_text(''.join(re.search('-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----',r,re.S)[0]+'\n' for r in chosen))
 PY
-javac --release 8 -cp "$AJ" -d "$B/classes" src/os/vipa/kiosk/*.java
+mkdir "$B/generated"
+"$BT/aapt2" compile --dir res -o "$B/res.zip"
+"$BT/aapt2" link -o "$B/unsigned.apk" -I "$AJ" --manifest AndroidManifest.xml -A "$B/assets" --min-sdk-version 21 --target-sdk-version 22 --java "$B/generated" "$B/res.zip"
+javac --release 8 -cp "$AJ" -d "$B/classes" src/os/vipa/kiosk/*.java "$B/generated/os/vipa/life/R.java"
 "$BT/d8" --min-api 21 --lib "$AJ" --output "$B/dex" $(find "$B/classes" -name '*.class')
-"$BT/aapt2" link -o "$B/unsigned.apk" -I "$AJ" --manifest AndroidManifest.xml -A "$B/assets" --min-sdk-version 21 --target-sdk-version 22
 zip -q -j "$B/unsigned.apk" "$B/dex/classes.dex"
 "$BT/zipalign" -f -p 4 "$B/unsigned.apk" "$B/aligned.apk"
 KS="$VIPA_HOME/signing.jks"

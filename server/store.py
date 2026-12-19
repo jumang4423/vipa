@@ -2,11 +2,11 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 import sqlite3
-import time
 import threading
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 ROOT = Path(os.environ.get("VIPA_HOME", Path.home() / ".vipa"))
@@ -21,6 +21,18 @@ def now():
 
 def day():
     return now().date().isoformat()
+
+
+def reported_at(key, received_ms):
+    """KYF39 Outbox names each send with its creation time and a random UUID."""
+    if re.fullmatch(
+        r"\d{13}-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}",
+        key,
+    ):
+        sent_ms = int(key[:13])
+        if 0 <= received_ms - sent_ms <= 7 * 86400000:
+            received_ms = sent_ms
+    return dt.datetime.fromtimestamp(received_ms / 1000, TZ)
 
 
 def uid():
@@ -76,18 +88,49 @@ def db(write=False):
         c.close()
 
 
+def backup(c):
+    folder = ROOT / "backups"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = folder / f"life-{now():%Y%m%d-%H%M%S}-{uid()[:8]}.sqlite"
+    path.touch(mode=0o600, exist_ok=False)
+    with closing(sqlite3.connect(path)) as dest:
+        c.backup(dest)
+        if dest.execute("pragma quick_check").fetchone()[0] != "ok":
+            raise ValueError("SQLite backup verification failed")
+    return path
+
+
 def init():
     DATA.mkdir(mode=0o700, parents=True, exist_ok=True)
     with db() as c:
+        tables = {
+            r[0] for r in c.execute("select name from sqlite_master where type='table'")
+        }
+        if "diary" in tables and "review_cache" not in tables:
+            backup(c)
         c.executescript("""
         pragma journal_mode=WAL;
+        begin immediate;
         create table if not exists diary(id text primary key,day text,body text,rev integer default 1,deleted integer default 0);
+        create index if not exists diary_day on diary(day) where deleted=0;
+        create table if not exists review_cache(period text,day text,body text not null,primary key(period,day));
+        create trigger if not exists review_insert after insert on diary begin
+            delete from review_cache where day>=new.day;
+        end;
+        create trigger if not exists review_change after update on diary begin
+            delete from review_cache where day>=min(old.day,new.day);
+        end;
+        create trigger if not exists review_delete after delete on diary begin
+            delete from review_cache where day>=old.day;
+        end;
         create table if not exists original(path text primary key,body text,sha text);
         create table if not exists archive(mid integer primary key,sid text,ts real,role text,content text);
         create table if not exists sessions(sid text primary key,started real,ended real);
         create table if not exists state(k text primary key,v text);
         insert or ignore into state values('epoch','1');
         create table if not exists messages(seq integer primary key autoincrement,key text unique,epoch integer,role text,text text,ts integer,stage text default 'done',tries integer default 0,wake real default 0);
+        create table if not exists photos(seq integer primary key references messages(seq),jpeg blob not null);
+        create table if not exists photo_sources(seq integer primary key references photos(seq), source_key text not null, overlay text);
         create table if not exists policy_reads(token text primary key, revision text, started real, expires real);
         create table if not exists event_policy(token text primary key, revision text, receipt text, expires real);
         create table if not exists operations(key text primary key,hash text,result text);
@@ -96,6 +139,7 @@ def init():
         create table if not exists alarms(key text primary key,at real,text text,sent int default 0);
         create table if not exists subscriptions(id text primary key,url text,secret text,expires real);
         create table if not exists oauth(key text primary key,data text,expires real);
+        commit;
         """)
 
 
@@ -113,7 +157,7 @@ def post(c, key, role, text, stage="done"):
         return prior["seq"]
     c.execute(
         "insert into messages(key,epoch,role,text,ts,stage) values(?,?,?,?,?,?)",
-        (key, epoch(c), role, text, int(time.time() * 1000), stage),
+        (key, epoch(c), role, text, int(now().timestamp() * 1000), stage),
     )
     c.posted = True
     return c.execute("select last_insert_rowid()").fetchone()[0]
@@ -154,6 +198,10 @@ def quiet(at, routine):
 def wire_message(row):
     msg = dict(row)
     key = msg.pop("key")
+    if msg.pop("has_photo", False):
+        msg["photo"] = key
+    if key.startswith(("reply:probe-", "timeout:probe-", "failed:probe-")):
+        msg["quiet"] = True
     if key.startswith(("daily:", "notice:", "event:")):
         current = now()
         routine = schedule(str(current.date()), [])
@@ -162,6 +210,12 @@ def wire_message(row):
             and quiet(dt.datetime.fromtimestamp(msg["ts"] / 1000, TZ), routine)
         ):
             msg["quiet"] = True
+        if key.startswith("daily:") and "ts" in msg:
+            sent = dt.datetime.fromtimestamp(msg["ts"] / 1000, TZ)
+            if current.date() != sent.date() or current - sent >= dt.timedelta(
+                minutes=30
+            ):
+                msg["quiet"] = True
     if key.startswith(("event:", "alarm:")):
         msg["alert_id"] = digest(key)
     if key.startswith("event:"):
@@ -178,7 +232,7 @@ def inbox(c, since):
     rows = [
         wire_message(x)
         for x in c.execute(
-            "select seq,role,text,ts,key from messages where epoch=? and seq>? order by seq limit 100",
+            "select seq,role,text,ts,key,photos.seq is not null as has_photo from messages left join photos using(seq) where epoch=? and seq>? order by seq limit 100",
             (epoch(c), since),
         )
     ]
@@ -187,7 +241,7 @@ def inbox(c, since):
     )
 
 
-def diary(c, date):
+def diary(c, date, *, include_source=False):
     entries = [
         dict(json.loads(r["body"]), rev=r["rev"])
         for r in c.execute(
@@ -195,10 +249,21 @@ def diary(c, date):
             (date,),
         )
     ]
+    if not include_source:
+        for entry in entries:
+            entry.pop("source", None)
+            entry.pop("correction", None)
+    meals = [
+        e
+        for e in entries
+        if e["kind"] == "meal" and not e.get("fields", {}).get("skipped")
+    ]
+    known = [e["kcal"] for e in meals if e.get("kcal") is not None]
     return dict(
         date=date,
         entries=entries,
-        kcal=sum(e.get("kcal") or 0 for e in entries if e["kind"] == "meal"),
+        kcal=sum(known) if known else None,
+        kcal_missing=len(meals) - len(known),
     )
 
 
@@ -259,10 +324,16 @@ def recent(c, m, count, chars):
     # A second message can arrive while the first reply is in flight. Include
     # that reply but never expose later requests or unrelated notifications.
     return [
-        dict(x)
+        dict(
+            role=x["role"],
+            text=x["text"],
+            **({"photo_id": x["key"]} if x["has_photo"] else {}),
+            **({"source_photo_id": x["source_key"]} if x["source_key"] else {}),
+            **({"overlay": x["overlay"]} if x["overlay"] else {}),
+        )
         for x in c.execute(
             """
-        select role,substr(text,1,?) as text from messages
+        select role,substr(text,1,?) as text,photos.seq is not null as has_photo,key,source_key,overlay from messages left join photos using(seq) left join photo_sources using(seq)
         where epoch=? and (seq<? or (role='assistant' and key in
           (select 'reply:'||key from messages where epoch=? and role='user' and seq<?
              order by seq desc limit ?)))

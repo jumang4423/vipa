@@ -16,6 +16,7 @@ const ctx = vm.createContext({
   since: 12, oldest: 1, busy: false, gen: 0, tick: 0, view: 0, offline: false,
   panels: { schedule: {}, day: {} }, schedOn: false, healthOn: false,
   setTimeout(cb) { callbacks.push(cb); },
+  updateFlower() {},
   addBubble(role, text) { drawn.push(text); },
   threadScrolls() { return false; }, bottom() {}, refreshPanels() {},
   showTyping() { typing = true; }, hideTyping() { typing = false; }
@@ -66,3 +67,106 @@ callbacks.shift()();
 ctx.receive(requests[5].id, JSON.stringify({messages:[],outgoing:false}));
 assert.equal(typing,false);
 console.log('Backup restore and outgoing indicator passed.');
+
+// Only visible images are requested, with at most one transfer at a time.
+const photos = [0,1,2].map(i => ({
+  getBoundingClientRect() {return {top:i*220,bottom:(i+1)*220};},
+  getAttribute() {return 'reply:'+i;},
+  removeAttribute() {this.done=true;}
+}));
+ctx.window.innerHeight=400;
+ctx.document.hidden=false;
+ctx.healthOn=false;
+ctx.thread={
+  querySelectorAll() {return photos.filter(p=>!p.done);},
+  addEventListener() {}
+};
+ctx.window.addEventListener=()=>{};
+section('var fetchingPhoto=', 'var emptyFlower =');
+const offset=requests.length;
+ctx.loadPhoto();
+ctx.loadPhoto();
+assert.equal(requests.length,offset+1);
+assert.equal(requests[offset].path,'/api/photo/reply:1');
+ctx.receive(requests[offset].id,'{"jpeg":"YQ=="}');
+assert.equal(photos[1].src,'data:image/jpeg;base64,YQ==');
+assert.equal(requests[offset+1].path,'/api/photo/reply:0');
+ctx.receive(requests[offset+1].id,'{"jpeg":"YQ=="}');
+assert.equal(requests.length,offset+2);
+console.log('Visible, sequential photo downloads passed.');
+
+ctx.goThread=()=>{};
+ctx.thread.innerHTML='old chat';
+ctx.pollForce();
+const previous=requests.at(-1);
+const older=new ctx.Request();
+older.open('GET','/api/thread?before=12');
+older.onload=()=>assert.fail('old page redrawn');
+older.send();
+const previousPage=requests.at(-1);
+assert.equal(ctx.clearThread(),true);
+assert.equal(ctx.thread.innerHTML,'');
+assert.equal(ctx.since,0);
+assert.equal(requests.at(-1).path,'/api/thread');
+ctx.receive(previous.id,reply);
+ctx.receive(previousPage.id,reply);
+assert.equal(ctx.since,0);
+ctx.receive(requests.at(-1).id,JSON.stringify({messages:[],outgoing:false}));
+assert.equal(ctx.oldest,-1);
+console.log('Clear discards old polls and older pages and reloads the active thread.');
+
+
+// Exercise the real flower lifecycle on a confirmed empty thread.
+ctx.emptyFlower={parentNode:null};
+ctx.recordingAt=ctx.waitingAt=0;
+ctx.thread.querySelector=()=>null;
+ctx.thread.appendChild=el=>{el.parentNode=ctx.thread;};
+ctx.thread.removeChild=el=>{el.parentNode=null;};
+ctx.document.createElement=()=>({});
+section('function updateFlower()', 'var rec=document');
+ctx.updateFlower();
+assert.equal(ctx.emptyFlower.parentNode,ctx.thread);
+for (const state of ['recordingAt','waitingAt','offline']) {
+  ctx[state]=1;
+  ctx.updateFlower();
+  assert.equal(ctx.emptyFlower.parentNode,null);
+  ctx[state]=0;
+  ctx.updateFlower();
+  assert.equal(ctx.emptyFlower.parentNode,ctx.thread);
+}
+ctx.addBubble('user','Hello');
+assert.equal(ctx.emptyFlower.parentNode,null);
+ctx.since=15;
+ctx.updateFlower();
+assert.equal(ctx.emptyFlower.parentNode,null);
+console.log('Empty flower, recording, waiting, offline and first message passed.');
+
+// A muted check still belongs to the thread. It must not light the unread icon.
+const badges = [];
+ctx.view = 2;
+ctx.addBubble = (role, text) => drawn.push(text);
+ctx.document.getElementById = () => ({classList: {add(name) { badges.push(name); }}});
+function deliverToPanel(messages) {
+  ctx.pollForce();
+  ctx.receive(requests.at(-1).id, JSON.stringify({messages}));
+  assert.equal(drawn.at(-1), messages.at(-1).text);
+  assert.equal(seen.at(-1), messages.at(-1).seq);
+}
+deliverToPanel([{seq:16,role:'assistant',text:'Late check',quiet:true}]);
+assert.deepEqual(badges, []);
+deliverToPanel([{seq:17,role:'assistant',text:'Direct reply'}, {seq:18,role:'assistant',text:'Quiet',quiet:true}]);
+assert.deepEqual(badges, ['unread']);
+console.log('Muted and mixed notices passed.');
+
+section('var KINDS =', 'function renderHealth()');
+assert.equal(ctx.healthTitle({kind:'music', fields:{enjoyment:'very_high'}}), 'Music');
+assert.equal(ctx.healthTitle({kind:'meditation'}), 'Meditation');
+assert.equal(ctx.healthTitle({kind:'sensitivity'}), 'Senses');
+assert.equal(ctx.healthTitle({kind:'activity'}), 'Activity');
+assert.equal(ctx.healthTitle({kind:'weight',kg:65}), '65 kg');
+assert.equal(ctx.healthTitle({kind:'meal',kcal:325,p:11}), '325 kcal · 11 g protein');
+assert.equal(ctx.healthTitle({kind:'meal',kcal:null,text:'お茶'}), '');
+assert.equal(ctx.healthTitle({kind:'meal',kcal:0,p:0}), '0 kcal · 0 g protein');
+assert.equal(ctx.healthTitle({kind:'meal',kcal:420,p:7,estimated:['kcal']}), '~420 kcal · 7 g protein');
+assert.equal(ctx.healthTitle({kind:'meal',p:8,estimated:['p']}), '~8 g protein');
+console.log('Observation labels, measured, missing, zero and estimated nutrition passed.');

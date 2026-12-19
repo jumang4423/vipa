@@ -27,7 +27,7 @@ public final class SyncService extends IntentService {
         MainActivity.initServer(this);
         startForeground(1,
             new Notification.Builder(this)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setSmallIcon(R.drawable.vipa_notice)
                 .setContentTitle("VIPA")
                 .setOngoing(true)
                 .build());

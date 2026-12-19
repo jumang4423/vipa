@@ -25,7 +25,7 @@ def fetch(c, request_id):
     c.execute("delete from policy_reads where expires<=?", (now,))
     c.execute(
         "insert or replace into policy_reads values(?,?,?,?)",
-        (s.digest(request_id), doc["revision"], now, now + 600),
+        (s.digest(request_id), doc["revision"], s.now().timestamp(), now + 600),
     )
     return doc
 

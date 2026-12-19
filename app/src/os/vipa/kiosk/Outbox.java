@@ -20,19 +20,23 @@ final class Outbox {
     }
 
     static synchronized void enqueue(Context ctx, byte[] data, boolean voice) throws IOException {
+        enqueue(ctx, data, voice ? ".m4a" : ".txt");
+    }
+
+    static synchronized void enqueue(Context ctx, byte[] data, String suffix) throws IOException {
         String name = System.currentTimeMillis() + "-" + UUID.randomUUID();
         File tmp = new File(dir(ctx), name + ".tmp");
         try (FileOutputStream stream = new FileOutputStream(tmp)) {
             stream.write(data);
             stream.getFD().sync();
         }
-        if (!tmp.renameTo(new File(dir(ctx), name + (voice ? ".m4a" : ".txt"))))
+        if (!tmp.renameTo(new File(dir(ctx), name + suffix)))
             throw new IOException("Cannot queue");
         kick(ctx);
     }
 
     static File[] files(Context ctx) {
-        File[] found = dir(ctx).listFiles((dir, name) -> name.endsWith(".m4a") || name.endsWith(".txt"));
+        File[] found = dir(ctx).listFiles((dir, name) -> name.endsWith(".m4a") || name.endsWith(".txt") || name.endsWith(".photo"));
         return found == null ? new File[0] : found;
     }
 
@@ -57,7 +61,7 @@ final class Outbox {
                                 throw new IOException();
                             main.post(() -> {
                                 MainActivity.sendStatus(true);
-                                Toast.makeText(app, "Not sent. Please try again.", Toast.LENGTH_LONG).show();
+                                AppFont.toast(app, "Not sent. Please try again.", Toast.LENGTH_LONG);
                             });
                             continue;
                         }
@@ -82,6 +86,7 @@ final class Outbox {
 
     private static int send(File f) throws Exception {
         boolean voice = f.getName().endsWith(".m4a");
+        boolean photo = f.getName().endsWith(".photo");
         int size = (int) f.length();
         boolean split = voice && size > CHUNK;
         // A lost acknowledgement can replay a part. The server returns its durable offset.
@@ -90,11 +95,11 @@ final class Outbox {
             int offset = 0;
             while (offset < size) {
                 HttpURLConnection c = (HttpURLConnection) new URL(
-                    MainActivity.SERVER + (voice ? "/api/voice" : "/api/in")).openConnection();
+                    MainActivity.SERVER + (photo ? "/api/photo" : voice ? "/api/voice" : "/api/in")).openConnection();
                 try {
                     Tls.configure(c);
                     c.setRequestProperty("X-Request-Id", f.getName().split("[.]")[0]);
-                    c.setRequestProperty("Content-Type", voice ? "audio/mp4" : "application/json");
+                    c.setRequestProperty("Content-Type", photo ? "application/octet-stream" : voice ? "audio/mp4" : "application/json");
                     c.setConnectTimeout(15000);
                     c.setReadTimeout(voice ? 120000 : 25000);
                     c.setRequestMethod("POST");

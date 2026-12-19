@@ -8,7 +8,9 @@ from contextlib import asynccontextmanager
 
 import actions as a
 import agent
+import checkins
 import uploads
+import photos
 from starlette.middleware.gzip import GZipMiddleware
 import auth
 import events
@@ -103,6 +105,7 @@ async def lifespan(app):
     stop = threading.Event()
     jobs = [(agent.work, 1), (uploads.expire, 3600), (alarms, 1)]
     if s.conf().get("active"):
+        jobs.append((checkins.tick, 60))
         if ical.feeds():
             jobs.append((ical.main, 60))
         if not s.conf().get("dot_daily"):
@@ -154,14 +157,17 @@ def routine():
 @app.get("/api/day")
 def body(date: s.dt.date | None = None):
     with s.db() as c:
-        return s.diary(c, str(date or s.day()))
+        result = s.diary(c, str(date or s.day()))
+        for entry in result["entries"]:
+            entry.pop("fields", None)
+        return result
 
 
 @app.get("/api/thread")
 def thread(before: int = 9223372036854775807, plan: str | None = None):
     with s.db() as c:
         rows = c.execute(
-            "select seq,role,text,key from messages where epoch=? and seq<? order by seq desc limit 17",
+            "select seq,role,text,ts,key,photos.seq is not null as has_photo from messages left join photos using(seq) where epoch=? and seq<? order by seq desc limit 17",
             (s.epoch(c), min(before, 9223372036854775807)),
         ).fetchall()
         return dict(
@@ -237,6 +243,47 @@ def incoming(req: Request, body: dict):
     return submit(req, body["text"])
 
 
+@app.post("/api/photo", status_code=202)
+async def photo(req: Request):
+    key = req.headers.get("x-request-id", "")
+    raw = await req.body()
+    # Two-byte big-endian UTF-8 caption length, caption, then JPEG.
+    n = int.from_bytes(raw[:2], "big")
+    if (
+        not re.fullmatch("[a-z0-9-]{16,64}", key)
+        or n > 4000
+        or not 0 < len(raw) - 2 - n <= 48000
+    ):
+        raise HTTPException(400)
+    try:
+        caption = raw[2 : 2 + n].decode().strip() or "Photo"
+        jpeg = await asyncio.to_thread(photos.compact, raw[2 + n :])
+    except ValueError:
+        raise HTTPException(422)
+    with s.db(True) as c:
+        old = c.execute(
+            "select text,seq,jpeg from messages left join photos using(seq) where key=?",
+            (key,),
+        ).fetchone()
+        if old:
+            if old["text"] != caption or old["jpeg"] != jpeg:
+                raise HTTPException(409)
+            return dict(ok=True, seq=old["seq"])
+        seq = s.post(c, key, "user", caption, s.conf()["route"])
+        photos.attach(c, seq, jpeg)
+    return dict(ok=True, seq=seq)
+
+
+@app.get("/api/photo/{photo_id}")
+def download(photo_id: str):
+    with s.db() as c:
+        try:
+            jpeg = photos.get(c, photo_id)
+        except ValueError:
+            raise HTTPException(404)
+    return dict(jpeg=photos.encoded(photos.compact(jpeg, 480, 24000)))
+
+
 @app.post("/api/voice", status_code=202)
 async def voice(req: Request):
     audio = await req.body()
@@ -288,7 +335,19 @@ def speech_options():
     return options
 
 
+@app.post("/api/caption")
+async def caption(req: Request):
+    """Return an editable draft without submitting a chat message."""
+    if not s.conf().get("GROQ_API_KEY"):
+        raise HTTPException(422, "voice disabled")
+    return {"text": await recognize(await req.body())}
+
+
 async def transcribe(req, audio):
+    return submit(req, await recognize(audio))
+
+
+async def recognize(audio):
     if len(audio) < 1200:
         raise HTTPException(400)
     async with httpx.AsyncClient(timeout=90) as client:
@@ -312,7 +371,7 @@ async def transcribe(req, audio):
         )
     ):
         raise HTTPException(422, "unclear")
-    return submit(req, text)
+    return text
 
 
 @app.post("/api/reset")

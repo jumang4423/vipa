@@ -4,6 +4,15 @@
 
 Use the KYF39's microphone or keypad to ask your Dot about a commitment, check today's schedule or log a meal. VIPA keeps answers short and leaves trivia and competition to regular Dots. These rules apply only to requests from VIPA.
 
+## Life observations
+
+Use a short message to record sleep, meditation, meals, music, creativity,
+mood or time spent on activities. Leave out anything you did not notice.
+The Mac keeps the original words and distinguishes estimates from reported
+values. Use Switch twice to read the day or ask Dot for a private comparison.
+[Observation setup and analysis](server/OBSERVATIONS.md) covers timing, quiet
+hours, edits, data protection and rollback.
+
 ## Set up with a Dot
 
 [Open Dots](https://chatgpt.com/dots) and paste this request. Start with text messages. You can add voice, calendars and scheduled check-ins later.
@@ -41,7 +50,7 @@ cd vipa
 1. Add the printed MCP URL in [ChatGPT Plugins](https://chatgpt.com/plugins) with OAuth. Run `./vipa approve` on your Mac while the pairing page is open. Enter its code locally and choose Continue.
 2. Create the [VIPA inbox task](server/DOT.md) once. Confirm it is monitoring in [Scheduled](https://chatgpt.com/scheduled).
 3. Connect one authorized KYF39. Run `./vipa check`, then `./vipa pair`. Allow network use on the handset.
-4. Send **VIPA ping** from Text on the phone. Expect **VIPA pong**. The separate `./vipa ping` command tests the server and Dot without using the handset keyboard.
+4. Send **VIPA ping** from **Menu → Text** on the phone. Expect **VIPA pong**. The separate `./vipa ping` command tests the server and Dot without using the handset keyboard.
 5. Optionally run `./vipa options` privately on the Mac to enable voice or calendars. Use [INSTALL.md](INSTALL.md) for daily routines and reminders.
 
 ### Fast replies
@@ -83,8 +92,8 @@ The app connects over HTTPS through ngrok to a single-owner Mac service. The Mac
 | --- | --- |
 | Voice | Start or stop recording. Closing the phone cancels it. Japanese and English are supported. |
 | Switch | Cycle through chat, today's plan and body records. |
-| Text | Type with the handset keyboard. |
-| Clear | Close the current thread. Saved records, prior history and reminders remain. |
+| Menu | Choose Text, Camera or Library with Up/Down or Prev/Next, then OK. Text starts highlighted. Cancel closes the menu. |
+| Clear | Cancel starts highlighted. Press Clear again to select Clear chat. The bottom-right key changes to OK. Press it to confirm and wait for “Chat cleared”. Switch toggles the selection. Cancel or Back closes the dialog. Saved records, prior history and reminders remain. |
 
 The phone fetches the latest 16 messages first. Press Up at the top for older ones. Voice targets 16 kbps and resumes long uploads in 64 KiB parts. Dots may take time to answer. The flower shows elapsed waiting time. Scheduled delivery may be late. Use another channel for emergencies.
 
@@ -97,3 +106,17 @@ The phone fetches the latest 16 messages first. Press Up at the top for older on
 | [server/](server/) | Mac service, MCP, storage and tests |
 | [criteria](server/criteria.md) and [philosophy](server/philosophy.md) | Rules read by the Dot on each VIPA request |
 | [INSTALL.md](INSTALL.md) | Setup, maintenance, privacy and troubleshooting |
+
+## Photos
+
+Choose **Menu → Camera** to take a picture or **Menu → Library** to select a saved photo. On the preview, press **Text** to type or **Voice** to dictate in Japanese or English. Press **Stop** to transcribe, or let the recording stop at 45 seconds. Dictation uses the configured Groq service and appends to the draft. Review or edit with **Text**, then press **OK** to send one photo with its caption. OK also sends an uncaptioned photo. Cancel discards the draft. Closing the phone while recording discards that take. VIPA keeps the framing, corrects JPEG orientation and strips metadata. It queues one JPEG per send, up to 768 pixels on the long side and 48,000 bytes. A full upload takes about three seconds at 128 kbps before network overhead, caption and retries. Visible chat previews download one at a time, up to 480 pixels and 24,000 JPEG bytes each. Background polls carry IDs only.
+
+From the Mac, run `./vipa photo "/path/to/image.jpg" "Optional caption"` to queue an image for the paired phone. JPEG, PNG and WebP files up to 16 MB and 24 megapixels are supported. The command prints the photo ID. The current thread's compressed JPEG can be retrieved with `./vipa export-photo PHOTO_ID /path/to/new-file.jpg`. Existing files are never overwritten.
+
+For a phone upload, the event request ID is the photo ID. Dot receives the image with the policy through `vipa_criteria`. Later turns can use `photo_id` in recent history with `vipa_photo(request_id=...)`. A photo reply uses `vipa_reply` with text and either `photo_id` or `photo_base64` (up to 100,000 raw base64 characters). Older text-only Dot connections can prefix the reply text with `[[photo:PHOTO_ID]]` or `[[story:PHOTO_ID]]` for a private 9:16 preview. Use a current or earlier phone upload from this thread. The bridge removes the prefix before delivery. For visible lettering, use `[[story-text:PHOTO_ID]]` or `[[story-top:PHOTO_ID]]` followed only by the requested label (up to 200 characters). These previews require ImageMagick and the local `~/.codex/skills/ig-story/scripts/story.py` helper. Each edit starts from the original upload. The event includes the latest phone upload ID in the current thread even after the original leaves the six-message history. This does not publish to Instagram. The local Codex route receives the current photo as an image attachment.
+
+The Mac keeps compressed JPEGs alongside message history in SQLite. Clear makes previous photos unavailable through the phone, plugin and export command, but retains the archive. A future Story skill can use the photo ID to fetch or export the same compressed image. Sending a photo does not publish it or grant permission to publish.
+
+## Handset font
+
+VIPA bundles Misaki Gothic (美咲ゴシック), copyright © 2002–2021 Num Kadoma, for English and Japanese. The TrueType asset is unpacked from the portfolio’s `public/fonts/misaki_gothic.woff`. Android controls and the local WebView share one file, so displaying text requires no font download.

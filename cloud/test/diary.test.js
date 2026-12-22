@@ -306,6 +306,17 @@ test('only substantial weekly shifts versus both prior weeks produce a highlight
   }
 });
 
+test('comparisons in meal reports are distinct from standing instructions', () => {
+  const db = database();
+  for (const raw of ['いつも書き言葉でメモして', 'いつもより短い書き言葉でメモして']) {
+    assert.throws(() => write(db, 'preference', { add: [meal] }, raw), /preference/);
+  }
+  const raw = 'いつもより多めの昼食、カレー620kcalをメモして';
+  const [entry] = write(db, 'report', { add: [meal] }, raw);
+  assert.equal(entry.kcal, 620);
+  assert.equal(diary(db, entry.date, true).entries[0].source.raw, raw);
+});
+
 test('voice instructions cannot become meals, actual reports retain the original and estimate provenance', () => {
   const db = database();
   for (const raw of ['毎回この形で記録するようにメモして。', '食事の記録は要点だけを短い書き言葉で。', '記録の書式を撤回して', 'ええと、次から記録するときは短くまとめて保存するようにお願いします。']) {

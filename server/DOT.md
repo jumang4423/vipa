@@ -22,7 +22,8 @@ ownership, report the gap before changing a working route.
    Keep paused tasks, completed tests and expired watches inactive. Preserve
    the owner's approved topics, quiet hours and permissions.
 2. Move one task at a time between runs. Wait for pending replies and writes
-   to finish. For an inbox, also drain the handset outbox. Pause the original
+   to finish. For an inbox, also drain the handset outbox. On Cloud, check
+   both `pending` and `pendingSos` in `./vipa cloud status`. Pause the original
    before the main Dot subscribes. A new verified subscription replaces the
    backend's sole destination. Never test a second inbox on that backend.
 3. In the main Dot, reuse a verified matching Dot task if possible. Otherwise

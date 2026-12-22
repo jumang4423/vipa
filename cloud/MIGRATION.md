@@ -236,8 +236,10 @@ reopen the phone to refresh its cached plan and calendar alerts.
 
 ## Return to the previous Mac service
 
-1. Drain the outbox and replies, pause VIPA timers, then run
-   `./vipa cloud stop`. Confirm `active=False`. Pause the cloud inbox and
+1. Drain the outbox and replies and pause VIPA timers. Check
+   `./vipa cloud status` for both `pending=False` and `pendingSos=False`.
+   Run `./vipa cloud stop`. If it returns HTTP 409, leave the inbox running
+   and check for pending work again. Confirm `active=False` before pausing the cloud inbox, then
    run `./vipa cloud export`. Keep this export alongside the original backup.
 2. **There is no automatic reverse sync.** The Mac still contains the frozen
    copy. Compare it with the export and reconcile newer records, edits,

@@ -173,10 +173,19 @@ def check_report(source, day, at):
     text = unicodedata.normalize("NFKC", source["raw"]).strip().casefold()
     if re.search(r"[。!?\n]|\.\s", text.rstrip("。.!?")):
         return
-    if re.match(
-        r"(?:(?:毎回|今後|これから|いつも|今度から|(?:食事|睡眠)?の?記録[はをの]|書式|.{0,24}次から.{0,12}記録).*(?:書き言葉|文体|書式|要点だけ|記録するよう|まとめて保存するよう|メモして|覚えて|忘れて|撤回|記憶して)|(?:メモリ[ーに]|覚えて|忘れて).*(?:記録|書式|好み))",
+    recurring = re.match(
+        r"毎回|今後|これから|いつも|今度から|(?:食事|睡眠)?の?記録[はをの]|書式|.{0,24}次から.{0,12}記録",
         text,
-    ) and not re.search(r"食べた|食べました|飲んだ|飲みました|寝た|寝ました|起きた|起きました", text):
+    )
+    standing_note = "メモして" in text and not re.match(r"いつも(?:より|と同じ|通り|どおり)", text)
+    preference = (
+        recurring
+        and (
+            standing_note
+            or re.search(r"書き言葉|文体|書式|要点だけ|記録するよう|まとめて保存するよう|覚えて|忘れて|撤回|記憶して", text)
+        )
+    ) or re.match(r"(?:メモリ[ーに]|覚えて|忘れて).*(?:記録|書式|好み)", text)
+    if preference and not re.search(r"食べた|食べました|飲んだ|飲みました|寝た|寝ました|起きた|起きました", text):
         raise ValueError("a preference is not a report")
     question = text.rstrip("。.!").endswith(
         ("?", "ですか", "ますか", "ましたか", "でしょうか")

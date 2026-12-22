@@ -213,7 +213,12 @@ function checkReport(source, date, at) {
   // A report with multiple sentences may contain both a question and a fact.
   if (/[。!?\n]|\.\s/.test(text.replace(/[。.!?]+$/u, ''))) return;
   // A single instruction about future entries is not itself an observation.
-  if (/^(?:(?:毎回|今後|これから|いつも|今度から|(?:食事|睡眠)?の?記録[はをの]|書式|.{0,24}次から.{0,12}記録).*(?:書き言葉|文体|書式|要点だけ|記録するよう|まとめて保存するよう|メモして|覚えて|忘れて|撤回|記憶して)|(?:メモリ[ーに]|覚えて|忘れて).*(?:記録|書式|好み))/u.test(text) && !/食べた|食べました|飲んだ|飲みました|寝た|寝ました|起きた|起きました/.test(text))
+  const recurring = /^(?:毎回|今後|これから|いつも|今度から|(?:食事|睡眠)?の?記録[はをの]|書式|.{0,24}次から.{0,12}記録)/u.test(text);
+  const standingNote = text.includes('メモして') && !/^いつも(?:より|と同じ|通り|どおり)/u.test(text);
+  const preference =
+    (recurring && (standingNote || /書き言葉|文体|書式|要点だけ|記録するよう|まとめて保存するよう|覚えて|忘れて|撤回|記憶して/u.test(text))) ||
+    /^(?:メモリ[ーに]|覚えて|忘れて).*(?:記録|書式|好み)/u.test(text);
+  if (preference && !/食べた|食べました|飲んだ|飲みました|寝た|寝ました|起きた|起きました/.test(text))
     throw new Error('a preference is not a report');
   const question = /(\?|ですか|ますか|ましたか|でしょうか)[。.!]*$/u.test(text);
   const requested =

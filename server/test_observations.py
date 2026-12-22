@@ -27,6 +27,15 @@ def encoded(**values):
     return "[[vipa]]" + s.dump(values)
 
 
+def test_comparison_in_meal_report_is_not_a_standing_instruction():
+    meal = {"kind": "meal", "text": "カレー", "kcal": 620}
+    for raw in ("いつも書き言葉でメモして", "いつもより短い書き言葉でメモして"):
+        with pytest.raises(ValueError, match="preference"):
+            write("dot:pref", raw, add=[meal])
+    raw = "いつもより多めの昼食、カレー620kcalをメモして"
+    assert write("dot:meal", raw, add=[meal])[0]["kcal"] == 620
+
+
 def test_mixed_report_across_midnight(monkeypatch):
     raw = (
         "昨日は7時間寝た。朝1時間瞑想した。\n"

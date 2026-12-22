@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { database } from './helper.js';
 import { phone } from '../src/phone.js';
 import { callTool } from '../src/mcp.js';
-import { status } from '../src/owner.js';
+import { owner, status } from '../src/owner.js';
 import { dueJobs } from '../src/jobs.js';
 import { nextMessage } from '../src/messages.js';
 
@@ -20,6 +20,21 @@ const request = (db, path, text, key = id) =>
     async () => false,
   );
 const get = async (db, path) => (await request(db, path)).json();
+
+test('Cloud shutdown waits only for unanswered, unexpired SOS requests', async () => {
+  const db = database();
+  const stop = () => owner(db, {}, new Request('https://phone.test/owner/stop', { method: 'POST' }));
+  db.set('active', true);
+  db.run('INSERT INTO sos_requests(key,hash,ts) VALUES(?,?,?)', 'sos-one', 'hash', Date.now());
+  await assert.rejects(stop(), { status: 409 });
+  assert.equal(db.get('active'), true);
+  db.run('UPDATE sos_requests SET answer=?', 'done');
+  assert.equal((await stop()).status, 200);
+  db.set('active', true);
+  db.run('UPDATE sos_requests SET answer=NULL,ts=?', Date.now() - 360000);
+  assert.equal((await stop()).status, 200);
+  assert.equal(db.get('active'), false);
+});
 
 test('SOS replies are scoped to one request and never appear in chat or wake the inbox', async (t) => {
   const db = database();

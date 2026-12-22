@@ -290,7 +290,7 @@ test(
     await json('/owner/import', { token: ownerKey, body: data, status: 400 });
     await owner('import', data.replace('"done"', '"waiting"'), 409);
     assert.equal((await owner('import', data)).installed, true);
-    assert.deepEqual(await owner('export'), snapshot);
+    assert.deepEqual(await owner('export'), { ...snapshot, cleared: [] });
     await owner('import', data, 409);
     const draft = await owner('routine');
     await owner('routine', JSON.stringify(draft), 409);
@@ -556,6 +556,16 @@ test(
     for (const key of ['subscriptions', 'oauth', 'policy_reads']) assert.ok(!(key in exported));
     assert.ok(!JSON.stringify(exported).includes(delivery.secret));
     assert.equal(hooks.length, 6);
+    await owner('start');
+    await phone('reset', '{}');
+    const clean = await owner('export');
+    for (const table of ['messages', 'photos', 'photo_sources']) assert.deepEqual(clean[table], []);
+    for (const table of ['diary', 'operations', 'alarms', 'notices']) assert.deepEqual(clean[table], exported[table]);
+    assert.equal(clean.cleared.length, exported.messages.length);
+    await phone('photo', Buffer.concat([Buffer.alloc(2), oldPhoto]), photoId, 202);
+    assert.deepEqual((await phone('thread')).messages, []);
+    assert.equal(hooks.length, 6);
+    await owner('stop');
     await rpc('events/unsubscribe', { id: sub.id });
     await owner('start', '{}', 409);
   },

@@ -3,7 +3,7 @@ import { writable } from './task-actions.js';
 import { check, digest, dump, now, uid } from './util.js';
 import { approveTasks, readTasks } from './tasks-sync.js';
 import { approve } from './auth.js';
-import { hasPending, getPhoto } from './messages.js';
+import { hasPending, getPhoto, purgeCleared } from './messages.js';
 import { schedule } from './checkins.js';
 import { DAILY, TIME } from './sync.js';
 import { refresh } from './jobs.js';
@@ -48,8 +48,7 @@ export function restore(db, data) {
       Array.isArray(data.state.routine?.items),
   );
   check(
-    // A post-migration backup may include earlier, closed threads. Preserve
-    // their sequence numbers while keeping them out of the active inbox.
+    // Legacy snapshots may still contain cleared epochs. Purge before activation.
     data.messages.every(
       (row) =>
         Number.isSafeInteger(row[2]) &&
@@ -66,6 +65,7 @@ export function restore(db, data) {
         .split(',')
         .map(() => '?')
         .join(',');
+      if (table === 'cleared' && data.cleared === undefined) continue;
       for (const row of data[table]) {
         const args = [...row];
         if (table === 'photos') {
@@ -75,6 +75,7 @@ export function restore(db, data) {
         db.run('INSERT INTO ' + table + '(' + columns + ') VALUES(' + placeholders + ')', ...args);
       }
     }
+    purgeCleared(db);
     db.set('installed', true);
   });
 }
@@ -94,6 +95,7 @@ export function status(db, env) {
     pendingSos: hasPendingSos(db),
     calendar: db.get('calendar')?.feeds?.map((x) => x?.at ?? null) ?? [],
     diary: db.one('SELECT count(*) AS n FROM diary WHERE deleted=0').n,
+    clearedKeys: db.one('SELECT count(*) AS n FROM cleared').n,
     messages: db.one('SELECT count(*) AS n FROM messages').n,
     voice: !!env.GROQ_API_KEY,
     tasks: !!env.GOOGLE_TASKS_JSON || !!db.get('tasksKey'),
@@ -220,7 +222,9 @@ export async function owner(db, env, request) {
     case '/owner/photo': {
       const data = await request.json();
       check(db.get('active') && typeof data.caption === 'string' && data.caption.length <= 2000);
+      const epoch = db.epoch();
       const jpeg = await compact(Buffer.from(data.jpeg, 'base64'), 480, 24000);
+      check(epoch === db.epoch(), 409);
       const id = 'photo:' + uid();
       db.transaction(() => {
         const seq = db.post(id, 'assistant', data.caption.trim() || 'Photo');

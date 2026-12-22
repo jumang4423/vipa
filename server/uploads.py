@@ -24,11 +24,14 @@ def expire():
                 p.unlink(missing_ok=True)
 
 
-def append(key, offset, size, data):
+def append(key, offset, size, data, epoch):
     if not (0 <= offset < size <= MAX and len(data) == min(CHUNK, size - offset)):
         raise HTTPException(400)
     p = path(key)
     with lock:
+        with s.db() as c:
+            if epoch != s.epoch(c):
+                raise HTTPException(409)
         p.parent.mkdir(mode=0o700, exist_ok=True)
         with p.open("a+b") as f:
             have = f.tell()

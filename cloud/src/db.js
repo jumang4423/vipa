@@ -1,10 +1,13 @@
-import { now } from './util.js';
+import { purgeCleared } from './messages.js';
+import { digest, now } from './util.js';
 import schema from '../../server/schema.sql';
 import extensions from './extensions.sql';
 
 export function setup(storage) {
   storage.sql.exec(schema + '\n' + extensions);
-  return new Database(storage);
+  const db = new Database(storage);
+  db.transaction(() => purgeCleared(db));
+  return db;
 }
 class Database {
   constructor(storage) {
@@ -32,14 +35,25 @@ class Database {
   epoch() {
     return Number(this.get('epoch', 1));
   }
+  // A restored empty thread still needs a cursor above every retired message.
+  tip() {
+    return this.one(`SELECT max(0, coalesce((SELECT max(seq) FROM messages),0),
+      coalesce((SELECT max(seq) FROM cleared),0)) AS tip`).tip;
+  }
+  retired(key) {
+    return this.one('SELECT seq FROM cleared WHERE token=?', digest(key));
+  }
   post(key, role, text, stage = 'done') {
+    const prior = this.retired(key);
+    if (prior) return prior.seq;
     const row = this.one('SELECT seq,role,text FROM messages WHERE key=?', key);
     if (row) {
       if (row.role !== role || row.text !== text) throw new Error('request id reused');
       return row.seq;
     }
     return this.one(
-      'INSERT INTO messages(key,epoch,role,text,ts,stage) VALUES(?,?,?,?,?,?) RETURNING seq',
+      'INSERT INTO messages(seq,key,epoch,role,text,ts,stage) VALUES(?,?,?,?,?,?,?) RETURNING seq',
+      this.tip() + 1,
       key,
       this.epoch(),
       role,

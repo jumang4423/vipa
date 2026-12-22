@@ -16,6 +16,8 @@ create table if not exists sessions(sid text primary key,started real,ended real
 create table if not exists state(k text primary key,v text);
 insert or ignore into state values('epoch','1');
 create table if not exists messages(seq integer primary key autoincrement,key text unique,epoch integer,role text,text text,ts integer,stage text default 'done',tries integer default 0,wake real default 0);
+create table if not exists cleared(token text primary key,seq integer not null);
+create index if not exists cleared_cursor on cleared(seq);
 create table if not exists photos(seq integer primary key references messages(seq),jpeg blob not null);
 create table if not exists photo_sources(seq integer primary key references photos(seq), source_key text not null, overlay text);
 create table if not exists policy_reads(token text primary key, revision text, started real, expires real);

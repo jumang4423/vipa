@@ -113,12 +113,39 @@ def init():
             "pragma journal_mode=WAL; begin immediate;\n" + schema + "\ncommit;"
         )
 
+        c.execute("begin immediate")
+        purge_cleared(c)
+
+
+def purge_cleared(c):
+    current = epoch(c)
+    if current < 1:
+        raise ValueError("invalid epoch")
+    c.executemany(
+        "insert or ignore into cleared values(?,?)",
+        ((digest(key), seq) for key, seq in c.execute(
+            "select key,seq from messages where epoch<?", (current,)
+        )),
+    )
+    for table in ("photo_sources", "photos"):
+        c.execute(f"delete from {table} where seq in (select seq from messages where epoch<?)", (current,))
+    c.execute("delete from messages where epoch<?", (current,))
+    for table in ("policy_reads", "event_policy"):
+        c.execute(f"delete from {table} where token in (select token from cleared)")
+
+
+def cleared(c, key):
+    return c.execute("select seq from cleared where token=?", (digest(key),)).fetchone()
+
 
 def epoch(c):
     return int(c.execute("select v from state where k='epoch'").fetchone()[0])
 
 
 def post(c, key, role, text, stage="done"):
+    retired = cleared(c, key)
+    if retired:
+        return retired[0]
     prior = c.execute(
         "select seq,role,text from messages where key=?", (key,)
     ).fetchone()
@@ -197,7 +224,7 @@ def wire_message(row):
 def inbox(c, since):
     # A restored backup may have fewer messages than the handset has seen.
     if since:
-        tip = c.execute("select coalesce(max(seq),0) from messages").fetchone()[0]
+        tip = c.execute("select max(coalesce((select max(seq) from messages),0),coalesce(max(seq),0),0) from cleared").fetchone()[0]
         if since > tip:
             return dict(messages=[], pending=pending(c), last=tip, rewind=True)
     rows = [

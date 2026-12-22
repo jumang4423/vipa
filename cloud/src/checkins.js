@@ -6,6 +6,10 @@ import { diary } from './diary.js';
 import { hasPending } from './messages.js';
 import { highlight, report } from './reviews.js';
 
+function sent(db, key) {
+  return db.one('SELECT 1 FROM messages WHERE key=?', key) || db.retired(key);
+}
+
 const CHECKS = { morning: '07:00', meal_check: '14:00', nutrition: '18:00', evening: '19:00' };
 const REVIEWS = { daily: '21:00', weekly: '17:00', monthly: '17:00' };
 const MORNING = '昨夜はどのくらい眠れましたか？';
@@ -201,7 +205,7 @@ export function notify(db, params) {
       if (!absent.has('breakfast') && !absent.has('lunch')) return 'silent';
     }
     const oldHour = { morning: '7', meal_check: '14', evening: '19' }[reason];
-    if (oldHour && db.one('select 1 from messages where key=?', 'daily:' + date + ':' + oldHour))
+    if (oldHour && sent(db, 'daily:' + date + ':' + oldHour))
       return DUPLICATE;
     key = 'daily:' + date + ':' + reason;
   } else {
@@ -210,7 +214,7 @@ export function notify(db, params) {
         ? 'delivery-test:' + token
         : 'notice:' + date + ':' + digest(normalized);
   }
-  if (db.one('select 1 from messages where key in (?,?)', key, 'urgent:' + key)) return DUPLICATE;
+  if (sent(db, key) || sent(db, 'urgent:' + key)) return DUPLICATE;
   if (urgent && key.startsWith('notice:')) key = 'urgent:' + key;
   const result = daily ? deliver(db, params, key, at) : 'queued';
   if (result !== 'silent') {

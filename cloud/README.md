@@ -36,8 +36,9 @@ initial import at 8,000,000 bytes.
 
 - Cloudflare stores observations, original words, current thread, photos,
   reminders and settings. Older Mac threads stay in the private backup.
-  **Clear** closes pending turns and starts a new thread. Existing messages,
-  photos, records and reminders remain stored.
+  **Clear** deletes the chat, photos, overlays and partial voice uploads from
+  the active database. It preserves saved records, reminders and schedules.
+  Hashed request identifiers and sequence numbers prevent replay.
 - VIPA answers some exact meal and calendar queries directly. Other requests
   go to the subscribed conversation by signed event with up to six recent
   messages. The inbox uses the applicable VIPA rules and retrieves attached

@@ -385,7 +385,7 @@ test('MCP photos, Story overlays and edits use the original upload, with no acce
   assert.equal((await call('criteria', { request_id: next })).photo_replies, '');
   await assert.rejects(call('reply', { request_id: next, text: '[[photo:' + upload + ']]' }));
   await assert.rejects(call('reply', { request_id: next, text: 'Photo', photo_id: upload }));
-  assert.equal(sources().length, 2);
+  assert.equal(sources().length, 0);
 });
 
 test('a plain link stays text, existing IDs and bounded base64 return real attachments', async (t) => {
@@ -499,7 +499,7 @@ test('clearing a thread while an image is rendering prevents late replies and at
   await reset();
   await assert.rejects(pending);
   assert.equal(db.one("select count(*) n from messages where role='assistant'").n, 0);
-  assert.equal(db.one('select count(*) n from photos').n, 1);
+  assert.equal(db.one('select count(*) n from photos').n, 0);
   assert.equal(db.one('select count(*) n from photo_sources').n, 0);
 });
 

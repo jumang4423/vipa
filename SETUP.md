@@ -43,7 +43,7 @@ Tasks from the handset also requires Cloud, even if the Mac stays awake.
 
 Both routes send phone requests and recent context to Dot. Explain
 [what leaves the phone](README.md#what-leaves-the-phone), including that
-Clear keeps saved records and history. Voice, Google services, Dot and mobile
+Clear deletes chat messages and photos while preserving saved records and schedules. Voice, Google services, Dot and mobile
 data have separate account and usage limits. If the owner wants free use,
 check each selected service and pause any step with an uncertain cost.
 Summarize the proposed storage location and requested connections. Resolve

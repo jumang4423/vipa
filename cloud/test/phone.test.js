@@ -219,7 +219,7 @@ test('message wire strips keys, honours quiet times and preserves alarm and even
   );
 });
 
-test('photo replays validate byte length and content, and clear archives private conversations only', async (t) => {
+test('photo replays validate byte length and content, and clear deletes conversation data', async (t) => {
   const { db, get, post, text } = client(t);
   const raw = photo('朝食 🍙');
   for (const invalid of [Buffer.from([0, 2, 0]), Buffer.alloc(48003)]) {
@@ -249,8 +249,9 @@ test('photo replays validate byte length and content, and clear archives private
   const epoch = db.epoch();
   assert.deepEqual(await (await post('reset')).json(), { ok: true });
   assert.equal(db.epoch(), epoch + 1);
-  assert.equal(db.one("select count(*) n from messages where stage='closed'").n, 2);
-  assert.equal(db.one('select count(*) n from photos').n, 1);
+  assert.equal(db.one('select count(*) n from messages').n, 0);
+  assert.equal(db.one('select count(*) n from photos').n, 0);
+  assert.equal((await get('out?since=2')).rewind, undefined);
   await assert.rejects(get('photo/' + id), { status: 404 });
   // A lost acknowledgement after a clear must not resurrect the attachment.
   assert.equal((await (await post('photo', raw)).json()).seq, 1);
@@ -457,4 +458,20 @@ test('one failed concurrent transcription releases its lease for an exact retry'
   const retry = await send();
   assert.equal(retry.status, 202);
   assert.equal(mock.mock.callCount(), 2);
+});
+
+test('clear drops partial uploads and preserves the cursor across empty restores', async (t) => {
+  const { snapshot, restore } = await import('../src/owner.js');
+  const { db, post, get, text } = client(t, voice);
+  db.set('routine', {items: []});
+  db.run('insert into chunks values(?,?,?,?,?)', id, 0, 100000, new Uint8Array([1]), Date.now());
+  db.post('before', 'user', 'private');
+  await post('reset');
+  await post('reset');
+  assert.equal(db.one('select * from chunks'), undefined);
+  await assert.rejects(text('late'), {status:409});
+  assert.deepEqual((await get('thread')).messages, []);
+  const fresh = database();
+  restore(fresh, snapshot(db));
+  assert.equal(fresh.post('after', 'user', 'new'), 2);
 });

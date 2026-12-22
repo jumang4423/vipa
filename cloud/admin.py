@@ -113,6 +113,13 @@ def snapshot(folder):
                 state[key] = read(folder / name)
         require("routine" in state and "epoch" in state, "Missing schedule or epoch.")
         for table, columns in LAYOUT.items():
+            if table == "cleared":
+                result[table] = []
+                if db.execute("select 1 from sqlite_master where type='table' and name='cleared'").fetchone():
+                    result[table].extend(map(list, db.execute("select token,seq from cleared order by rowid")))
+                for key, seq in db.execute("select key,seq from messages where epoch<?", (state["epoch"],)):
+                    result[table].append([hashlib.sha256(key.encode()).hexdigest(), seq])
+                continue
             sql = f"select {columns} from {table}"
             args = ()
             if table in ("messages", "photos", "photo_sources"):

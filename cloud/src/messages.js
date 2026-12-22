@@ -1,7 +1,7 @@
 // Requests start in dot, wait for a reply, and may transfer to a Google task.
 // A task still blocks the queue, but Dot can no longer act on that request.
 // Legacy Mac codex requests count as pending without being dispatched here.
-import { HttpError } from './util.js';
+import { digest, HttpError } from './util.js';
 
 const dotStages = "'dot','waiting'";
 const jobStages = dotStages + ",'task'";
@@ -61,11 +61,39 @@ export function finish(db, key, text) {
   return seq;
 }
 
+// Run inside the same transaction as reset or restore. Only keys are read
+// into JS. No message bodies or photos are materialized during cleanup.
+export function purgeCleared(db) {
+  const epoch = db.epoch();
+  if (!Number.isSafeInteger(epoch) || epoch < 1) throw new Error('Invalid chat epoch');
+  const older = 'SELECT seq FROM messages WHERE epoch < ?';
+  if (!db.one(older + ' LIMIT 1', epoch)) return;
+  // Keep batches below the SQLite binding limit and bound memory on large histories.
+  let cursor = 0;
+  for (;;) {
+    const rows = db.all('SELECT key,seq FROM messages WHERE epoch < ? AND seq>? ORDER BY seq LIMIT 40', epoch, cursor);
+    if (!rows.length) break;
+    db.run(
+      'INSERT OR IGNORE INTO cleared VALUES ' + rows.map(() => '(?,?)').join(','),
+      ...rows.flatMap(({ key, seq }) => [digest(key), seq]),
+    );
+    cursor = rows.at(-1).seq;
+  }
+  db.run('DELETE FROM photo_sources WHERE seq IN (' + older + ')', epoch);
+  db.run('DELETE FROM photos WHERE seq IN (' + older + ')', epoch);
+  db.run('DELETE FROM messages WHERE epoch < ?', epoch);
+  for (const table of ['event_policy', 'policy_reads'])
+    db.run('DELETE FROM ' + table + ' WHERE EXISTS (SELECT 1 FROM cleared c WHERE c.token=' + table + '.token)');
+}
+
 export function clearThread(db) {
   db.transaction(() => {
     db.set('epoch', db.epoch() + 1);
     if (!db.get('taskJob')?.chat) db.run("DELETE FROM state WHERE k='taskJob'");
     db.run("DELETE FROM state WHERE k='taskConfirm'");
-    db.run(`UPDATE messages SET stage='closed' WHERE stage IN (${pendingStages})`);
+    for (const { key } of db.all('SELECT DISTINCT key FROM chunks'))
+      db.run('INSERT OR IGNORE INTO cleared VALUES(?,-1)', digest(key));
+    db.run('DELETE FROM chunks');
+    purgeCleared(db);
   });
 }

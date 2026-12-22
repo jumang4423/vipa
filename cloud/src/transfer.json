@@ -2,6 +2,7 @@
   "version": 1,
   "tables": {
     "diary": "id,day,body,rev,deleted",
+    "cleared": "token,seq",
     "messages": "seq,key,epoch,role,text,ts,stage,tries,wake",
     "photos": "seq,jpeg",
     "photo_sources": "seq,source_key,overlay",

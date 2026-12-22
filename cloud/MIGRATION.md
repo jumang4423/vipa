@@ -144,7 +144,7 @@ service cannot be found. If either is loaded, resolve that before importing.
 with settings, routine files, cached feeds and the exact `import.json`.
 It imports the diary, current thread and photos, reminders, delivery history
 and settings. It compares the export with both the backup and the frozen
-source. Legacy sessions, cleared Mac threads and OAuth credentials stay local.
+source. Legacy sessions and OAuth credentials stay local. Cleared threads transfer only as hashed replay markers and sequence numbers. Restoring older exports removes cleared messages and attachments during import.
 Calendars download independently. Check for one recent timestamp per feed.
 
 Expect matching rows, `installed=True` and `active=False`. If the request

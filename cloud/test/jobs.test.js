@@ -61,8 +61,7 @@ test('legacy work and task changes block shortcuts without granting Dot a second
   assert.equal(openRequest(db, first).stage, 'waiting');
   assert.equal(openRequest(db, second).stage, 'dot');
   clearThread(db);
-  for (const key of ['legacy', 'google', first, second]) assert.equal(row(key).stage, 'closed');
-  assert.equal(row('answered').stage, 'done');
+  assert.equal(db.one('SELECT count(*) n FROM messages').n, 0);
   assert.equal(nextMessage(db), undefined);
   assert.equal(hasPending(db), false);
 });
@@ -209,7 +208,7 @@ for (const acknowledged of [true, false]) {
       await run;
       advance(301000);
       await work(db);
-      assert.equal(row(first).stage, 'closed');
+      assert.equal(row(first), undefined);
       assert.equal(nextMessage(db), undefined);
       assert.deepEqual(replies(), []);
       assert.equal(sent().length, 1);

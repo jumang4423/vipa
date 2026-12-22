@@ -56,7 +56,7 @@ function thread(db, params) {
 
 function inbox(db, since) {
   if (since) {
-    const tip = db.one('SELECT coalesce(max(seq),0) AS tip FROM messages').tip;
+    const tip = db.tip();
     if (since > tip) return { messages: [], pending: pending(db), last: tip, rewind: true };
   }
   const routine = db.get('routine', {});
@@ -83,6 +83,11 @@ export function submit(db, key, text, photo = null) {
   check(typeof text === 'string' && text.trim() && text.trim().length <= 8000);
   text = text.trim();
   return db.transaction(() => {
+    const prior = db.retired(key);
+    if (prior) {
+      check(prior.seq > 0, 409);
+      return prior.seq;
+    }
     const old = db.one('SELECT seq,text,jpeg FROM messages LEFT JOIN photos USING(seq) WHERE key=?', key);
     if (old) {
       check(
@@ -129,7 +134,9 @@ export async function phone(db, env, request, listen) {
     if (path === '/api/thread') return json(thread(db, p));
     if (['/api/wait', '/api/out'].includes(path)) return wait(db, p, listen, request.signal);
     if (path.startsWith('/api/photo/')) {
+      const current = db.epoch();
       const jpeg = await compact(getPhoto(db, path.slice(11)), 480, 24000);
+      check(current === db.epoch(), 404);
       return json({ jpeg: Buffer.from(jpeg).toString('base64') });
     }
   }
@@ -145,6 +152,11 @@ export async function phone(db, env, request, listen) {
   if (path === '/api/caption') return json({ text: await recognize(env, raw) });
   const key = request.headers.get('x-request-id');
   check(key && !key.startsWith('sos-') && /^[a-z0-9-]{16,64}$/.test(key));
+  const prior = db.retired(key);
+  if (prior) {
+    check(prior.seq > 0, 409);
+    return json({ ok: true, seq: prior.seq }, 202);
+  }
   let text,
     photo = null;
   if (path === '/api/in') {

@@ -86,7 +86,8 @@ def test_resumable_voice(client, monkeypatch):
 def test_expire_upload():
     import uploads, os
 
-    uploads.append("old", 0, 70000, b"0" * uploads.CHUNK)
+    with s.db() as c:
+        uploads.append("old", 0, 70000, b"0" * uploads.CHUNK, s.epoch(c))
     os.utime(uploads.path("old"), (1, 1))
     uploads.expire()
     assert not uploads.path("old").exists()
@@ -164,6 +165,25 @@ def test_photos(client, monkeypatch):
     client.post("/api/reset", headers=headers)
     assert client.get(path, headers=headers).status_code == 404
     assert call("vipa_photo")["isError"]
+    assert upload(packet).json()["seq"] == 1
+    with s.db() as c:
+        for table in ("messages", "photos", "photo_sources"):
+            assert c.execute(f"select count(*) from {table}").fetchone()[0] == 0
+
+
+def test_upgrade_only_removes_previous_epochs():
+    with s.db(True) as c:
+        old = s.post(c, "old", "user", "past")
+        c.execute("insert into photos values(?,?)", (old, b"old"))
+        c.execute("update state set v=v+1 where k='epoch'")
+        new = s.post(c, "now", "user", "current")
+        c.execute("insert into photos values(?,?)", (new, b"current"))
+    s.init()
+    s.init()
+    with s.db(True) as c:
+        assert s.post(c, "old", "user", "past") == old
+        assert [tuple(x) for x in c.execute("select seq,text from messages")] == [(new, "current")]
+        assert [tuple(x) for x in c.execute("select * from photos")] == [(new, b"current")]
 
 
 def test_voice_caption_is_only_a_draft(client, monkeypatch):

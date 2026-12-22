@@ -44,6 +44,14 @@ async def guard(req: Request, call_next):
             return JSONResponse({}, 401)
     if req.headers.get("origin") and req.headers.get("origin") != s.conf()["url"]:
         return JSONResponse({}, 403)
+    if req.method == "POST" and req.url.path in ("/api/in", "/api/photo", "/api/voice"):
+        with s.db() as c:
+            req.state.epoch = s.epoch(c)
+            retired = s.cleared(c, req.headers.get("x-request-id", ""))
+            if retired:
+                if retired[0] < 1:
+                    return JSONResponse({}, 409)
+                return JSONResponse({"ok": True, "seq": retired[0]}, 202)
     res = await call_next(req)
     res.headers["Cache-Control"] = "no-store"
     return res
@@ -130,6 +138,8 @@ def submit(req, text):
     if not 0 < len(text) <= 8000:
         raise HTTPException(400)
     with s.db(True) as c:
+        if req.state.epoch != s.epoch(c):
+            raise HTTPException(409)
         cfg = s.conf()
         answer = None
         if (
@@ -171,6 +181,8 @@ async def photo(req: Request):
     except ValueError:
         raise HTTPException(422)
     with s.db(True) as c:
+        if req.state.epoch != s.epoch(c):
+            raise HTTPException(409)
         old = c.execute(
             "select text,seq,jpeg from messages left join photos using(seq) where key=?",
             (key,),
@@ -201,6 +213,8 @@ async def voice(req: Request):
     if not s.conf().get("GROQ_API_KEY"):
         raise HTTPException(422, "voice disabled")
     with s.db() as c:
+        if req.state.epoch != s.epoch(c):
+            raise HTTPException(409)
         old = c.execute(
             "select seq from messages where role='user' and key=?",
             (key,),
@@ -213,7 +227,7 @@ async def voice(req: Request):
             size = int(req.headers["x-upload-size"])
         except (KeyError, ValueError):
             raise HTTPException(400)
-        audio = await asyncio.to_thread(uploads.append, key, offset, size, audio)
+        audio = await asyncio.to_thread(uploads.append, key, offset, size, audio, req.state.epoch)
         if isinstance(audio, int):
             return JSONResponse(
                 {"offset": audio}, headers={"X-Upload-Offset": str(audio)}
@@ -242,11 +256,14 @@ async def transcribe(req, audio):
 
 @app.post("/api/reset")
 def clear():
-    with s.db(True) as c:
+    with uploads.lock, s.db(True) as c:
         c.execute("update state set v=v+1 where k='epoch'")
-        c.execute(
-            "update messages set stage='closed' where stage in ('dot','waiting','codex')"
-        )
+        s.purge_cleared(c)
+        for part in (s.ROOT / "uploads").glob("*.part"):
+            if re.fullmatch(r"[a-f0-9]{64}", part.stem):
+                c.execute("insert or ignore into cleared values(?,-1)", (part.stem,))
+                part.unlink(missing_ok=True)
+        c.posted = True
     return dict(ok=True)
 
 

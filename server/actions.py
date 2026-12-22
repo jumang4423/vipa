@@ -137,7 +137,7 @@ def notify(c, p):
             + ":"
             + dict(morning="7", meal_check="14", evening="19").get(p.reason, p.reason)
         )
-        if c.execute("select 1 from messages where key=?", (legacy,)).fetchone():
+        if s.cleared(c, legacy) or c.execute("select 1 from messages where key=?", (legacy,)).fetchone():
             return "duplicate: no new message queued"
     else:
         # Dot uses a fixed body for user-requested delivery tests. A new
@@ -146,7 +146,7 @@ def notify(c, p):
             key = "delivery-test:" + s.digest(p.request_id)
         else:
             key = "notice:" + s.day() + ":" + s.digest(normalized)
-    if c.execute(
+    if s.cleared(c, key) or s.cleared(c, "urgent:" + key) or c.execute(
         "select 1 from messages where key in (?,?)", (key, "urgent:" + key)
     ).fetchone():
         return "duplicate: no new message queued"

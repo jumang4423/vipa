@@ -115,7 +115,7 @@ can also read records, routines and configured calendars and tasks. Review
 | Voice | Start or stop recording. Closing the phone cancels it. Japanese and English are supported. |
 | Switch | Cycle through chat, today's plan and body records. |
 | Menu | Choose Text, Camera or Library with Up/Down or Prev/Next, then OK. Text starts highlighted. Cancel closes the menu. |
-| Clear | Cancel starts highlighted. Press Clear again to select Clear chat. The bottom-right key changes to OK. Press it to confirm and wait for “Chat cleared”. Switch toggles the selection. Cancel or Back closes the dialog. Saved records, prior history and reminders remain. |
+| Clear | Cancel starts highlighted. Press Clear again to select Clear chat. The bottom-right key changes to OK. Press it to confirm and wait for “Chat cleared”. Switch toggles the selection. Cancel or Back closes the dialog. Chat messages and photos are deleted. Saved records and reminders remain. |
 
 The phone fetches the latest 16 messages first. Press Up at the top for older ones. Voice targets 16 kbps and resumes long uploads in 64 KiB parts. Dots may take time to answer. The flower shows elapsed waiting time. Scheduled delivery may be late. Use another channel for emergencies.
 
@@ -138,7 +138,7 @@ From the Mac, run `./vipa photo "/path/to/image.jpg" "Optional caption"` to queu
 
 For a phone upload, the event request ID is the photo ID. Dot receives the image with the policy through `vipa_criteria`. Later turns can use `photo_id` in recent history with `vipa_photo(request_id=...)`. A photo reply uses `vipa_reply` with text and either `photo_id` or `photo_base64` (up to 100,000 raw base64 characters). Older text-only Dot connections can prefix the reply text with `[[photo:PHOTO_ID]]` or `[[story:PHOTO_ID]]` for a private 9:16 preview. Use a current or earlier phone upload from this thread. The bridge removes the prefix before delivery. For visible lettering, use `[[story-text:PHOTO_ID]]` or `[[story-top:PHOTO_ID]]` followed only by the requested label (up to 200 characters). The Mac backend uses ImageMagick and the local `~/.codex/skills/ig-story/scripts/story.py` helper for lettering. VIPA Cloud renders it with the bundled font. Each edit starts from the original upload. The event includes the latest phone upload ID in the current thread even after the original leaves the six-message history. This does not publish to Instagram. The local Codex route receives the current photo as an image attachment.
 
-The active backend keeps compressed JPEGs alongside message history in SQLite. Clear makes previous photos unavailable through the phone, plugin and export command, but retains the archive. A future Story skill can use the photo ID to fetch or export the same compressed image. Sending a photo does not publish it or grant permission to publish.
+The active backend keeps compressed JPEGs alongside message history in SQLite. Clear deletes messages, photos and overlays from the active database. Upgrading removes previously cleared threads too. Hashed request IDs and sequence numbers prevent replay. Diary entries including original reports, tasks, reminders, schedules, reviews, separate Dot history and existing backups are unaffected. This is logical deletion, with no guarantee of physical media erasure. Sending a photo does not publish it or grant permission to publish.
 
 ## Handset font
 

@@ -26,6 +26,9 @@ export function nextMessage(db) {
 }
 
 export function openRequest(db, key) {
+  if (key.startsWith('sos-')) {
+    return db.one('SELECT key,ts FROM sos_requests WHERE key=? AND answer IS NULL AND ts>?', key, Date.now() - 360000);
+  }
   return db.one(
     `SELECT * FROM messages WHERE key=? AND role='user' AND epoch=? AND stage IN (${dotStages})`,
     key,
@@ -61,7 +64,8 @@ export function finish(db, key, text) {
 export function clearThread(db) {
   db.transaction(() => {
     db.set('epoch', db.epoch() + 1);
-    db.run("DELETE FROM state WHERE k IN ('taskJob','taskConfirm')");
+    if (!db.get('taskJob')?.chat) db.run("DELETE FROM state WHERE k='taskJob'");
+    db.run("DELETE FROM state WHERE k='taskConfirm'");
     db.run(`UPDATE messages SET stage='closed' WHERE stage IN (${pendingStages})`);
   });
 }

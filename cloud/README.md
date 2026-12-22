@@ -39,8 +39,10 @@ initial import at 8,000,000 bytes.
   **Clear** closes pending turns and starts a new thread. Existing messages,
   photos, records and reminders remain stored.
 - VIPA answers some exact meal and calendar queries directly. Other requests
-  go to Dot by signed event with up to six recent messages and VIPA policy.
-  Dot retrieves attached photos and policy through `vipa_criteria`.
+  go to the subscribed conversation by signed event with up to six recent
+  messages. The inbox uses the applicable VIPA rules and retrieves attached
+  photos and policy through `vipa_criteria`. Keep records and phone-specific
+  rules in VIPA. Only use relevant native Dot notes within existing access.
 - Voice and spoken captions send audio to Groq using `GROQ_API_KEY`. Upload
   chunks temporarily live in SQLite. Text works without Groq.
 - `ICS_URLS` and `ICS_NAMES` are matching JSON arrays of private Google Calendar
@@ -53,7 +55,7 @@ initial import at 8,000,000 bytes.
 ### Private Apps Script
 
 Follow [Google Tasks on VIPA Cloud](TASKS.md) to connect the private script,
-upgrade an existing pairing or enable phone requests. The grant stays with
+upgrade an existing pairing or enable phone and ordinary Dot chat requests. The grant stays with
 the owner in Google. Keep the script unpublished. It checks for changes
 every minute and refreshes the list about every five minutes. Snapshots
 older than 15 minutes are unavailable. Check [Apps Script quotas](https://developers.google.com/apps-script/guides/services/quotas)
@@ -80,8 +82,11 @@ remain in memory for five minutes. Pass `include_tasks=false` to skip this read.
 
 ## Dot and alarms
 
-Use the [Dot templates](../server/DOT.md) with the cloud plugin. VIPA Cloud
-takes over the Mac's delivery and review work. Verify saved tasks in Scheduled.
+**Have the owner's [main Dot](https://chatgpt.com/dots) create and manage
+VIPA schedules using the VIPA Cloud plugin.** Avoid creating tasks in
+ordinary ChatGPT. Verify each task's source and plugin alongside its status
+in Scheduled. Follow [the Dot setup and recovery steps](../server/DOT.md#where-to-schedule-vipa)
+before replacing a binding. Cloud holds a single inbox subscription.
 
 - Keep one monitoring inbox for `vipa.message.received`. Bind any chosen
   morning, meal, nutrition and evening checks to the same plugin. Defaults
@@ -89,7 +94,7 @@ takes over the Mac's delivery and review work. Verify saved tasks in Scheduled.
 - After edits and on timed runs, send the complete active VIPA timer list
   through `vipa_sync_schedule`. Exclude event triggers. This informs phone
   wake times and delivery windows. It creates no timers.
-- The object runs enabled daily, weekly and monthly reviews. Inspect
+- The Durable Object runs enabled daily, weekly and monthly reviews. Inspect
   `vipa_schedule` before using `vipa_set_review`. Avoid duplicate Dot timers.
 - VIPA holds daily checks submitted up to ten minutes early on the same
   Japan date. At delivery it rechecks the schedule, quiet hours and records.

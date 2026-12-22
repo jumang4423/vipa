@@ -104,6 +104,8 @@ test('MCP advertises and negotiates the full VIPA tool and event surface', async
   const { tools } = (await rpc('tools/list')).result;
   const expected = [
     'chat_record',
+    'chat_task',
+    'chat_task_status',
     'criteria',
     'day',
     'history',
@@ -125,6 +127,11 @@ test('MCP advertises and negotiates the full VIPA tool and event surface', async
   assert.ok(tools.every((x) => x.inputSchema.additionalProperties === false));
   assert.equal(tools.find((x) => x.name === 'vipa_day').annotations.readOnlyHint, true);
   assert.equal(tools.find((x) => x.name === 'vipa_record').annotations.destructiveHint, true);
+  for (const [name, field] of [['reply', 'text'], ['record', 'reply'], ['notify', 'text']]) {
+    const tool = tools.find((t) => t.name === 'vipa_' + name);
+    assert.match(tool.description, /Japanese Markdown/);
+    assert.match(tool.inputSchema.properties[field].description, /Japanese Markdown/);
+  }
   const [{ name }] = (await rpc('events/list')).result.events;
   assert.equal(name, 'vipa.message.received');
   const delivery = {
@@ -336,6 +343,7 @@ test('MCP photos, Story overlays and edits use the original upload, with no acce
   submit(db, upload, '写真を見せて', original);
   const [doc, attachment] = await blocks('criteria', { request_id: upload });
   assert.ok(JSON.parse(doc.text).photo_replies.includes(upload));
+  assert.match(JSON.parse(doc.text).criteria, /VIPA replies.*in concise Japanese Markdown/);
   assert.deepEqual(attachment, { type: 'image', mimeType: 'image/jpeg', data: original.toString('base64') });
   assert.deepEqual(await blocks('photo', { request_id: upload }), [attachment]);
   assert.equal(
@@ -380,6 +388,76 @@ test('MCP photos, Story overlays and edits use the original upload, with no acce
   assert.equal(sources().length, 2);
 });
 
+test('a plain link stays text, existing IDs and bounded base64 return real attachments', async (t) => {
+  const { db, call, receipt } = setup(t);
+  const upload = 'uploaded-jpeg-001';
+  const padded = Buffer.alloc(75000);
+  photo().copy(padded);
+  for (const [request_id, fields] of [
+    [upload, { text: 'https://upload.wikimedia.org/wikipedia/commons/a/ab/Apple.jpg' }],
+    ['copy-upload-00001', { photo_id: upload }],
+    ['base64-limit-0001', { photo_base64: padded.toString('base64') }],
+    ['lossless-webp-001', { photo_base64: 'UklGRh4AAABXRUJQVlA4TBEAAAAvF8AHAAfQ//73v/+BiOh/AAA=' }],
+  ]) {
+    submit(db, request_id, 'Photo', request_id === upload ? photo() : null);
+    await call('reply', { request_id, policy_receipt: receipt(request_id), text: 'Photo', ...fields });
+    const row = db.one('select jpeg from photos join messages using(seq) where key=?', 'reply:' + request_id);
+    if (request_id === upload) assert.equal(row, undefined);
+    else {
+      assert.ok(row.jpeg.length <= 24000);
+      assert.equal(jpeg.decode(row.jpeg).width, request_id === 'lossless-webp-001' ? 24 : 64);
+    }
+  }
+});
+
+test('an explicit public photo reply reaches the phone without a previous upload', async (t) => {
+  const { db, call, receipt } = setup(t);
+  const request_id = 'apple-photo-000001';
+  submit(db, request_id, 'Send a photo of an apple');
+  const policy_receipt = receipt(request_id);
+  const url = 'https://upload.wikimedia.org/wikipedia/commons/a/ab/Apple.jpg';
+  const send = (target, extra = {}) =>
+    call('reply', { request_id, policy_receipt, text: '[[photo-url:' + target + ']] りんご', ...extra });
+  const mock = t.mock.method(globalThis, 'fetch', async (target, init) => {
+    assert.equal(target, url);
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.headers, undefined);
+    return new Response(photo(), { headers: { 'Content-Type': 'image/jpeg' } });
+  });
+  for (const target of [
+    'http://127.0.0.1/a.jpg',
+    url.replace('.org/', '.org.example.com/'),
+    url.replace('.org/', '.org@localhost/'),
+    url + '?private=1',
+    url.replace('a/ab/', 'a%2Fab/'),
+    url.replace('commons/', 'commons/../'),
+  ])
+    await assert.rejects(send(target));
+  await assert.rejects(send(url, { photo_base64: photo().toString('base64') }));
+  assert.equal(mock.mock.callCount(), 0);
+  for (const response of [
+    Response.redirect(url),
+    new Response('<html>'),
+    new Response(photo(), { headers: { 'Content-Type': 'image/jpeg', 'Content-Length': '2000001' } }),
+    new Response('invalid', { headers: { 'Content-Type': 'image/jpeg' } }),
+    new Response(new Uint8Array(2000001), { headers: { 'Content-Type': 'image/png' } }),
+  ]) {
+    mock.mock.mockImplementationOnce(async () => response);
+    await assert.rejects(send(url));
+  }
+  assert.equal(db.one('select count(*) n from messages').n, 1);
+  assert.equal(await send(url), 'queued');
+  const get = async (path) => (await phone(db, env, new Request(env.ORIGIN + '/api/' + path))).json();
+  const reply = (await get('thread')).messages.at(-1);
+  assert.equal(reply.text, 'りんご');
+  assert.equal(reply.photo, 'reply:' + request_id);
+  const bytes = Buffer.from((await get('photo/' + reply.photo)).jpeg, 'base64');
+  assert.ok(bytes.length <= 24000);
+  assert.equal(jpeg.decode(bytes).width, 64);
+  await assert.rejects(send(url));
+  assert.equal(mock.mock.callCount(), 6);
+});
+
 test('invalid attachments do not close the turn, and only one competing image reply commits', async (t) => {
   const { db, read, call } = setup(t);
   const request_id = 'photo-request-0001';
@@ -391,6 +469,7 @@ test('invalid attachments do not close the turn, and only one competing image re
   await read(request_id);
   for (const args of [
     { text: '[[photo:bad]]' },
+    { text: '[[photo-url:]]' },
     { text: '[[story:' + upload + ']]' },
     { text: 'photo', photo_id: upload },
     { text: 'photo', photo_base64: 'invalid!' },
@@ -422,4 +501,120 @@ test('clearing a thread while an image is rendering prevents late replies and at
   assert.equal(db.one("select count(*) n from messages where role='assistant'").n, 0);
   assert.equal(db.one('select count(*) n from photos').n, 1);
   assert.equal(db.one('select count(*) n from photo_sources').n, 0);
+});
+
+test('ordinary chat needs its own policy read and respects offline mode', async (t) => {
+  const { db, call, read } = setup(t);
+  const request_id = 'chat:task:example-100';
+  const args = { request_id, action: 'create', title: 'テスト' };
+  db.set('tasksKey', 'private');
+  db.set('tasksPollAt', now());
+  db.set('tasksSnapshot', { as_of: iso(), open: [] });
+  await read('chat:task:example-101');
+  await assert.rejects(call('chat_task', args), /criteria/);
+  const policy = await read(request_id);
+  assert.match(policy.criteria, /vipa_chat_task/);
+  db.set('active', false);
+  await assert.rejects(call('chat_task', args), /offline/);
+  db.set('active', true);
+  assert.deepEqual(await call('chat_task', args), { status: 'pending' });
+  assert.deepEqual(await call('chat_task_status', { request_id }), { status: 'pending' });
+  assert.equal(db.one('select count(*) n from messages').n, 0);
+});
+
+test('only marked phone timetables derive arrival and post-walk differences', async (t) => {
+  const { db, call, receipt } = setup(t);
+  async function send(id, text) {
+    submit(db, id, '鉄道経路');
+    await call('reply', { request_id: id, policy_receipt: receipt(id), text });
+    return db.one('select text from messages where key=?', 'reply:' + id).text;
+  }
+  const trip = [
+    '**08:20→10:20 1,200円**',
+    '### 最安',
+    '08:20 甲 発',
+    '> 本線',
+    '10:20 乙 着',
+    '---',
+    '**08:23→10:00 2400円**',
+    '### 最早',
+    '09:11 丙 着',
+    '> 徒歩 7分',
+    '09:21 丁 徒歩着',
+    '09:23 丁 発',
+  ].join('\n');
+  assert.equal(await send('rail-ordinary', trip), trip);
+  const result = await send('rail-marked', '[[rail]]\n' + trip);
+  assert.equal(result, trip.replace('### 最早', '前案比 **1,200円高・20分早着**\n### 最早')
+    .replace('09:21 丁 徒歩着\n09:23 丁 発', '09:21着 09:23発 丁 **残2分**'));
+});
+
+test('rail calculations require explicit day rollover, station and valid times', async () => {
+  const { timetable } = await import('../src/rail.js');
+  const pair = '[[rail]]\n**23:30→翌00:05 500円**\n---\n**23:40→23:59 500円**';
+  assert.match(timetable(pair), /同額・6分早着/);
+  assert.doesNotMatch(timetable(pair.replace('翌', '')), /前案比/);
+  assert.match(timetable('[[rail]]\n23:59 甲 徒歩着\n翌00:03 甲 発'), /残4分/);
+  for (const end of ['00:03 甲 発', '翌00:03 乙 発', '翌00:06 甲 発', '翌00:60 甲 発']) {
+    assert.doesNotMatch(timetable('[[rail]]\n23:59 甲 徒歩着\n' + end), /残/);
+  }
+  assert.throws(() => timetable('[[rail]]'));
+});
+
+test('a repeated long train comparison keeps both fares visible at the bottom', async () => {
+  const { timetable } = await import('../src/rail.js');
+  const old = [
+    '**08:00→10:00 900円**', '### 最安・乗換1回', '08:00 甲 発', '> 本線',
+    '08:15 乙 着', '> 徒歩 5分', '08:20 丙 徒歩着 **残3分**', '08:22 丙 発',
+    '> 支線', '10:00 丁 着', '---', '**08:30→09:30 1400円**',
+    '前案比 **500円高・30分早着**', '### 最早着', '08:30 甲 発', '> 特急', '09:30 丁 着',
+  ].join('\n');
+  const result = timetable(old);
+  assert.equal(result, timetable('[[rail]]\n' + old));
+  assert.match(result, /08:20着 08:22発 丙 \*\*残2分\*\*/);
+  assert.ok(result.endsWith('最安 **08:00→10:00 900円**\n最早着 **08:30→09:30 1400円**\n前案比 **500円高・30分早着**'));
+  assert.equal(timetable(result), result);
+});
+
+test('short comparisons share the same endpoints without repeating a heading', async () => {
+  const { timetable } = await import('../src/rail.js');
+  const rows = [
+    '**07:00→08:00 500円**', '### 12/21 最安 甲→乙', '> 本線',
+    '---', '**07:02→07:45 700円**', '### 最早着 甲→乙', '> 特急',
+  ];
+  const compact = timetable('[[rail]]\n' + rows.join('\n'));
+  assert.equal(compact.split('甲→乙').length, 2);
+  rows[5] = '### 12/22 最早着 甲→乙';
+  assert.match(timetable('[[rail]]\n' + rows.join('\n')), /12\/22/);
+  assert.match(compact, /700円\*\* 最早着\n前案比 \*\*200円高・15分早着/);
+});
+
+test('phone input errors give safe pre-write hints and one corrected submission commits once', async (t) => {
+  const { db, call, receipt } = setup(t);
+  const request_id = 'meal-validation-example';
+  submit(db, request_id, raw);
+  const args = { request_id, policy_receipt: receipt(request_id), reply: '記録しました。' };
+  for (const [bad, hint] of [
+    [{ kcal: '90 kcal' }, /Invalid kcal/],
+    [{ estimated: true }, /Invalid estimated/],
+    [{ ts: '20:43:28' }, /Invalid ts/],
+    [{ fields: { items: [{ private: raw }] } }, /Invalid fields/],
+    [{ secret_untrusted_name: raw }, /Invalid arguments/],
+  ]) {
+    await assert.rejects(call('record', { ...args, add: [{ ...meal, ...bad }] }), (error) => {
+      assert.match(error.message, /^Rejected before write/);
+      assert.match(error.message, hint);
+      assert.doesNotMatch(error.message, /secret_untrusted_name|バナナ|20:43:28/);
+      return true;
+    });
+  }
+  assert.equal(db.one('select count(*) n from diary').n, 0);
+  assert.equal(db.one('select count(*) n from operations').n, 0);
+  assert.equal(db.one('select count(*) n from messages').n, 1);
+  const fixed = { ...args, add: [meal] };
+  await call('record', fixed);
+  await assert.rejects(call('record', fixed));
+  assert.equal(db.one('select count(*) n from diary').n, 1);
+  assert.equal(db.one('select count(*) n from operations').n, 1);
+  assert.equal(db.one('select count(*) n from messages').n, 2);
 });

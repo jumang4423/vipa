@@ -9,6 +9,9 @@ import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import jpeg from 'jpeg-js';
+import { encode } from 'fast-png';
+
+const publicImage = 'https://www.aomori-ringo.or.jp/kids/wp-content/uploads/2022/04/wesefuji.png';
 
 const root = resolve(import.meta.dirname, '..');
 const origin = 'https://worker.test';
@@ -105,6 +108,13 @@ function services() {
   ].join('\r\n');
   // Every outgoing Worker request is handled here, including alarm deliveries.
   const outbound = async (request) => {
+    if (request.url === publicImage) {
+      assert.equal(request.headers.has('authorization'), false);
+      const data = new Uint8Array(600 * 450 * 4).fill(255);
+      return new Response(encode({ width: 600, height: 450, data }), {
+        headers: { 'Content-Type': 'image/png' },
+      });
+    }
     if (request.url === delivery.url) {
       const body = await request.text();
       const h = request.headers;
@@ -430,7 +440,28 @@ test(
     await commit(remove.id);
     await done(remove.id, []);
     assert.match((await phone('wait?since=' + confirming + '&timeout=0')).messages[0].text, /削除しました/);
+    // An ordinary MCP chat changes the same list without creating a phone turn.
+    const chat = { request_id: 'chat:task:worker-test-01' };
+    const beforeChat = (await owner('status')).messages;
+    const capability = (await call('routine')).google_tasks_chat;
+    assert.equal(capability.tool, 'vipa_chat_task');
+    assert.equal(capability.browser_required, false);
+    assert.equal(capability.busy, false);
+    await call('criteria', chat);
+    const chatArgs = { ...chat, ...change, deadline: '2030-01-01' };
+    assert.equal((await call('chat_task', chatArgs)).status, 'pending');
+    assert.equal((await call('routine')).google_tasks_chat.busy, true);
+    await owner('stop', '{}', 409);
+    const { job: chatJob } = await json('/tasks/pull', pull);
+    assert.deepEqual(chatJob, { ...change, deadline: chatArgs.deadline, id: chatJob.id });
+    await commit(chatJob.id);
+    await done(chatJob.id, [{ ...savedTask, deadline: chatArgs.deadline }]);
+    assert.equal((await call('chat_task_status', chat)).status, 'ok');
+    assert.equal((await call('chat_task', chatArgs)).status, 'ok');
+    assert.deepEqual(await json('/tasks/pull', pull), {});
+    assert.equal((await owner('status')).messages, beforeChat);
     assert.equal((await owner('tasks-revoke')).tasks, false);
+    assert.equal((await call('routine')).google_tasks_chat, undefined);
     await json('/tasks/pull', { ...pull, status: 401 });
     await json('/tasks/result', { ...pull, status: 401 });
     assert.equal((await owner('status')).taskWrites, false);
@@ -479,6 +510,26 @@ test(
       'queued',
     );
 
+    const apple = 'cloud-apple-00001';
+    const sent = await phone('in', JSON.stringify({ text: 'Please send an apple photo' }), apple, 202);
+    const request = await until(() => hooks.find((h) => h.data.request_id === apple), 'apple event');
+    assert.match(request.data.policy, /photo-url/);
+    const args = { request_id: apple, policy_receipt: request.data.policy.split('Policy receipt: ').at(-1) };
+    assert.equal(
+      (await tool('reply', { ...args, text: 'Apple', photo_base64: 'A'.repeat(100004) })).isError,
+      true,
+    );
+    assert.equal(await call('reply', { ...args, text: '[[photo-url:' + publicImage + ']] Apple' }), 'queued');
+    const received = await phone('wait?since=' + sent.seq + '&timeout=0');
+    assert.equal(received.pending, null);
+    assert.equal(received.messages.length, 1);
+    assert.equal(received.messages[0].photo, 'reply:' + apple);
+    assert.equal(received.messages[0].text, 'Apple');
+    const bytes = Buffer.from((await phone('photo/reply:' + apple)).jpeg, 'base64');
+    assert.ok(bytes.length <= 24000);
+    const decoded = jpeg.decode(bytes);
+    assert.deepEqual([decoded.width, decoded.height], [480, 360]);
+
     const photoId = 'cloud-photo-00001';
     await phone('photo', Buffer.concat([Buffer.alloc(2), oldPhoto]), photoId, 202);
     await until(() => hooks.find((h) => h.data.request_id === photoId), 'photo event');
@@ -496,10 +547,15 @@ test(
     assert.equal(exported.messages.filter((row) => row[1] === 'reply:' + request_id).length, 1);
     assert.equal(exported.operations.length, 1);
     assert.equal(exported.alarms[0][3], 1);
-    assert.equal(exported.photos.length, 3);
+    assert.equal(exported.photos.length, 4);
+    assert.ok(
+      exported.photos.some(
+        ([seq, jpeg]) => seq === received.messages[0].seq && jpeg === bytes.toString('base64'),
+      ),
+    );
     for (const key of ['subscriptions', 'oauth', 'policy_reads']) assert.ok(!(key in exported));
     assert.ok(!JSON.stringify(exported).includes(delivery.secret));
-    assert.equal(hooks.length, 5);
+    assert.equal(hooks.length, 6);
     await rpc('events/unsubscribe', { id: sub.id });
     await owner('start', '{}', 409);
   },

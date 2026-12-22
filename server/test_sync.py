@@ -547,3 +547,24 @@ def test_private_quiet_hours(monkeypatch):
             False,
             False,
         ]
+
+
+def test_switch_keeps_finished_events_on_their_own_day(client):
+    morning = s.now().replace(hour=6)
+    ical.write_cache(
+        [
+            dict(
+                uid=str(i),
+                summary=f"event {i}",
+                start=morning + dt.timedelta(days=i),
+                end=morning + dt.timedelta(days=i, hours=1),
+                all_day=False,
+            )
+            for i in [0, 1]
+        ]
+    )
+    page = client.get("/api/schedule", headers=headers).json()
+    assert [row["title"] for row in page["items"]] == ["event 0"]
+    plan = client.get("/api/thread?plan=", headers=headers).json()["plan"]
+    assert plan["days"][s.day()] == page
+    assert len(plan["alerts"]) == 1

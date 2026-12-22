@@ -80,6 +80,14 @@ def schedule(c):
     return dict(
         timezone="Asia/Tokyo",
         timed_owner="Dot Scheduled" if s.conf().get("dot_daily") else "local legacy",
+        scheduling_policy=dict(
+            required_owner="main_dot",
+            instructions=(
+                "Create and manage the VIPA inbox and scheduled checks in the owner's main Dot only. "
+                "Verify ownership there. Never substitute ordinary ChatGPT."
+            ),
+            ownership_verified_by_server=False,
+        ),
         timed_snapshot=snapshot.model_dump(mode="json", exclude_none=True)
         if snapshot
         else None,

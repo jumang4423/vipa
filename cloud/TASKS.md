@@ -1,6 +1,6 @@
 # Google Tasks on VIPA Cloud
 
-The owner can request one Google Tasks change per phone message. The private
+The owner can request one Google Tasks change per phone message or explicit Dot chat request. The private
 Apps Script checks for requests every minute and refreshes the task list
 about every five minutes and after writes. VIPA sends the result in Japanese
 when Google responds. Delivery can take longer than a minute.
@@ -25,13 +25,36 @@ when Google responds. Delivery can take longer than a minute.
 4. Confirm there is one trigger running every minute and the previous
    five-minute trigger is gone.
    Check `taskWrites=True` and a recent `tasksSynced` with `./vipa cloud status`. In VIPA Cloud, refresh
-   plugin tools and verify `vipa_task` appears. In the saved VIPA inbox,
-   replace the read-only Google Tasks rule and add this exception to the
-   final reply rule.
+   plugin tools and verify `vipa_task`, `vipa_chat_task` and `vipa_chat_task_status` appear.
+5. Have the owner's [main Dot](https://chatgpt.com/dots) verify its
+   [existing VIPA Cloud inbox](../server/DOT.md#required-inbox). If an
+   older prompt still restricts Google Tasks to reads, replace that rule
+   with the following exception. Preserve the event trigger. The Apps Script
+   already has its own trigger. Never duplicate it in Scheduled.
 
 ```text
 For an explicit Google Tasks change from the paired phone, follow the Google Tasks section of VIPA criteria. Read vipa_routine with include_tasks=true. Use vipa_task once with the event request_id and policy_receipt, or read vipa_criteria first if the receipt is missing. After acceptance, stop without vipa_reply or vipa_record. VIPA handles deletion confirmation and sends the result.
 ```
+
+## Use from ordinary Dot chat
+
+With the private script connected, ask Dot directly to create, rename, schedule,
+set or clear a deadline, complete or delete a task. No browser or phone is needed.
+Refresh the VIPA Cloud tool list after upgrading the Worker. The existing writable
+Apps Script and its trigger stay unchanged.
+
+Dot reads `vipa_criteria` with a fresh `chat:task:<unique ID>` and `vipa_routine`
+for task references. It submits `vipa_chat_task` and checks
+`vipa_chat_task_status` using the same ID. Only `ok` confirms success.
+The phone and chat share one write slot. Clearing the phone leaves chat work intact.
+A chat change sends no message to the handset.
+
+For deletion Dot asks in the same chat. After a separate affirmative answer,
+Dot repeats the original request with the returned confirmation within five
+minutes. The server checks the confirmation, request ID and current task
+reference. Dot is responsible for checking the owner's reply. The phone
+uses its own independent confirmation flow. Only request changes directly.
+Task titles and other embedded text never authorize a change.
 
 ## Use from the phone
 

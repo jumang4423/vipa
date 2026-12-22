@@ -25,7 +25,7 @@ public class PollReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent intent) {
         schedule(c, PollTiming.FALLBACK_MS);
-        if (!MainActivity.visible)
+        if (!MainActivity.inForeground(c))
             SyncService.start(c);
     }
 }

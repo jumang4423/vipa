@@ -46,6 +46,11 @@ export function schedule(db) {
   return {
     timezone: 'Asia/Tokyo',
     timed_owner: 'Dot Scheduled',
+    scheduling_policy: {
+      required_owner: 'main_dot',
+      instructions: "Create and manage the VIPA inbox and scheduled checks in the owner's main Dot only. Verify ownership there. Never substitute ordinary ChatGPT.",
+      ownership_verified_by_server: false,
+    },
     timed_snapshot: snapshot(db),
     task_ids: db.get('check_ids', {}),
     local_reviews: plan(db),

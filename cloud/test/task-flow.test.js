@@ -5,7 +5,7 @@ import { callTool } from '../src/mcp.js';
 import { phone, submit, pending } from '../src/phone.js';
 import { fetchPolicy, envelope } from '../src/policy.js';
 import { tasksSync } from '../src/tasks-sync.js';
-import { work } from '../src/jobs.js';
+import { dueJobs, work } from '../src/jobs.js';
 import { digest, iso } from '../src/util.js';
 
 const secret = () => crypto.randomUUID() + crypto.randomUUID();
@@ -471,3 +471,117 @@ test('a late result from a cleared turn cannot consume a subsequent request or c
   assert.equal(replies().length, 1);
   assert.match(replies()[0], /完了/);
 });
+
+const chatId = 'chat:task:direct-001';
+function chatTools(db, request_id = chatId) {
+  const invoke = async (name, args) =>
+    JSON.parse((await callTool(db, {}, name, { request_id, ...args }))[0].text);
+  return {
+    authorize: () => invoke('vipa_criteria'),
+    send: (args) => invoke('vipa_chat_task', args),
+    status: () => invoke('vipa_chat_task_status'),
+  };
+}
+
+for (const change of [
+  create,
+  { action: 'edit', ref: open.ref, due: null, deadline: '2028-03-01' },
+  complete,
+  remove,
+]) {
+  test(
+    'chat ' + change.action + ' uses one Google job, survives phone clear and never posts to phone',
+    async (t) => {
+      const { db, post, pull, reset, advance } = await setup(t);
+      const { authorize, send, status } = chatTools(db);
+      assert.equal((await status()).status, 'not_found');
+      await assert.rejects(send(change), /vipa_criteria/);
+      await authorize();
+      let args = change;
+      if (change.action === 'delete') {
+        const prompt = await send(change);
+        assert.equal(prompt.status, 'confirmation_required');
+        assert.match(prompt.question, /見積書/);
+        assert.deepEqual(await send(change), prompt);
+        assert.deepEqual(await pull(), {});
+        assert.equal(db.get('taskConfirm'), null);
+        await assert.rejects(send({ ...change, confirmation: '0'.repeat(32) }), /Invalid confirmation/);
+        args = { ...change, confirmation: prompt.confirmation };
+      }
+      assert.equal((await send(args)).status, 'pending');
+      assert.equal((await send(args)).status, 'pending');
+      await assert.rejects(send({ ...create, title: 'other' }), /already used/);
+      const { job } = await pull();
+      const { id, ...out } = job;
+      assert.deepEqual(out, change);
+      await reset();
+      assert.deepEqual(await pull(), {});
+      await assert.rejects(post('result', { id, status: 'ok' }), { status: 409 });
+      await post('commit', { id });
+      advance(1000);
+      await assert.rejects(post('result', { id, status: 'ok', snapshot: {} }));
+      assert.equal((await status()).status, 'pending');
+      await post('result', { id, status: 'ok', snapshot: { open: [], as_of: iso() } });
+      assert.equal((await status()).status, 'ok');
+      assert.equal((await send(args)).status, 'ok');
+      assert.deepEqual(await pull(), {});
+      assert.deepEqual(db.all('select * from messages'), []);
+      assert.equal(pending(db), null);
+    },
+  );
+}
+
+test('chat rejects unrelated policies, invalid edits, collisions and a busy phone queue', async (t) => {
+  const { db, ask, task, pull } = await setup(t);
+  for (const id of [key, 'schedule:morning', 'chat:diary-001']) {
+    fetchPolicy(db, id);
+    await assert.rejects(chatTools(db, id).send(create));
+  }
+  const { authorize, send } = chatTools(db);
+  await authorize();
+  await assert.rejects(send({ ...create, confirmation: '0'.repeat(32) }));
+  await assert.rejects(send({ ...create, policy_receipt: '0'.repeat(24) }));
+  await assert.rejects(send({ action: 'edit', ref: open.ref }));
+  await assert.rejects(send({ action: 'create', title: open.title, due: open.due }), /matching/);
+  await assert.rejects(send({ ...create, due: '2027-02-29' }));
+  ask();
+  await task(create);
+  await assert.rejects(send(complete), /pending/);
+  assert.equal((await pull()).job.action, 'create');
+});
+
+test('chat delete binds approval to one fresh task, request and five-minute window', async (t) => {
+  const { db, advance, post, pull } = await setup(t);
+  const { authorize, send, status } = chatTools(db);
+  await authorize();
+  const { confirmation } = await send(remove);
+  const other = chatTools(db, chatId + '2');
+  await other.authorize();
+  await assert.rejects(other.send({ ...remove, confirmation }), /Invalid confirmation/);
+  await assert.rejects(send({ ...remove, ref: recent.ref, confirmation }), /already used/);
+  advance(100);
+  await post('push', { open: [], as_of: iso() });
+  await assert.rejects(send({ ...remove, confirmation }), /reference/);
+  advance(300000);
+  assert.equal((await status()).status, 'expired');
+  assert.equal((await send({ ...remove, confirmation })).status, 'expired');
+  assert.deepEqual(await pull(), {});
+});
+
+for (const claimed of [true, false])
+  test('chat timeout frees the slot without replay, claimed=' + claimed, async (t) => {
+    const { db, advance, pull, post } = await setup(t);
+    const { authorize, send, status } = chatTools(db);
+    await authorize();
+    await send(create);
+    const job = claimed ? (await pull()).job : null;
+    advance(300001);
+    const expected = claimed ? 'unknown' : 'failed';
+    assert.equal((await status()).status, expected);
+    dueJobs(db);
+    assert.equal(db.get('taskJob'), null);
+    if (job) await assert.rejects(post('commit', { id: job.id }), { status: 409 });
+    assert.equal((await send(create)).status, expected);
+    assert.deepEqual(await pull(), {});
+    assert.deepEqual(db.all('select * from messages'), []);
+  });

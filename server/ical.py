@@ -310,7 +310,8 @@ def fetch_due(stamp: str = FETCH_STAMP) -> bool:
 def write_cache(events: list[dict]) -> None:
     now = store.now()
     horizon = now + dt.timedelta(days=7)
-    inst = expand(events, now - dt.timedelta(hours=6), horizon)
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    inst = expand(events, midnight, horizon)
     seen = set()
     rows = [
         {

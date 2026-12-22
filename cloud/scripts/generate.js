@@ -5,11 +5,13 @@ import { homedir } from 'node:os';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
 import standalone from 'ajv/dist/standalone/index.js';
-import { tool as taskTool } from '../src/task-tool.js';
+import { tool as taskTool, chatTool, statusTool } from '../src/task-tool.js';
 
 const python = process.env.VIPA_PYTHON || (process.env.VIPA_HOME || homedir() + '/.vipa') + '/env/bin/python';
 const tools = JSON.parse(execFileSync(python, ['-B', '../server/tool_schema.py'], { encoding: 'utf8' }));
-tools.tools.push(taskTool);
+tools.tools.push(taskTool, chatTool, statusTool);
+tools.tools.find((t) => t.name === 'vipa_routine').description +=
+  ' For Google Tasks changes in ordinary chat use vipa_chat_task without a browser.';
 const ajv = new Ajv({ strict: false, code: { source: true }, ownProperties: true });
 addFormats(ajv);
 const names = {};

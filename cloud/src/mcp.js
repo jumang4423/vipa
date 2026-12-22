@@ -1,10 +1,11 @@
-import { queueTask } from './task-actions.js';
+import { queueTask, chatTask, chatTaskStatus, writable } from './task-actions.js';
 import tools from '../generated/tools.json' with { type: 'json' };
 import schema from '../generated/validate.cjs';
 import { day, shift, dump, HttpError } from './util.js';
 import { valid } from './auth.js';
+import { timetable } from './rail.js';
 import { events, replyGuide } from './events.js';
-import { fetchPolicy, requirePolicy } from './policy.js';
+import { fetchPolicy, photoPrefixes, requirePolicy } from './policy.js';
 import { diary, apply } from './diary.js';
 import { report } from './reviews.js';
 import { notify, schedule as settings, configure } from './checkins.js';
@@ -30,6 +31,40 @@ function reply(db, key, text, photo = null, source = null, overlay = null) {
   return 'queued';
 }
 
+// Only explicit attachments from public static asset paths. Never follow redirects
+// or forward headers from the authenticated MCP request.
+async function publicPhoto(url) {
+  if (
+    !photoPrefixes.some((prefix) => url.startsWith(prefix)) ||
+    !/\.(?:png|jpe?g|webp)$/i.test(url) ||
+    /[?#\\]|%(?:2f|5c|25)/i.test(url) ||
+    new URL(url).href !== url
+  )
+    throw new Error('Unsupported photo URL');
+  try {
+    const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(8000) });
+    const limit = 2_000_000;
+    if (
+      response.status !== 200 ||
+      !/^image\/(?:jpeg|png|webp)(?:;|$)/i.test(response.headers.get('content-type') || '') ||
+      Number(response.headers.get('content-length')) > limit
+    ) {
+      await response.body?.cancel();
+      throw new Error();
+    }
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body) {
+      size += chunk.byteLength;
+      if (size > limit) throw new Error();
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks, size);
+  } catch {
+    throw new Error('Public photo download failed');
+  }
+}
+
 async function sendReply(db, p) {
   const id = p.request_id;
   const validate = () => requirePolicy(db, id, false, p.policy_receipt);
@@ -38,7 +73,11 @@ async function sendReply(db, p) {
     text = p.text,
     overlay = null;
   const marker = text.match(/^\[\[(photo|story|story-text|story-top):([a-z0-9-]{16,64})\]\]/);
-  if (marker) {
+  const remote = text.match(/^\[\[photo-url:([^\s\]]{1,2048})\]\]/);
+  if (remote) {
+    if (source || p.photo_base64) throw new Error('Choose one photo');
+    text = text.slice(remote[0].length).trim() || 'Photo';
+  } else if (marker) {
     source = marker[2];
     if (
       p.photo_id ||
@@ -58,7 +97,7 @@ async function sendReply(db, p) {
       text = 'Story preview';
     }
     text ||= marker[1] === 'photo' ? 'Photo' : 'Story preview';
-  } else if (/^\[\[(?:photo:|story[:\-])/.test(text)) throw new Error('Invalid photo ID');
+  } else if (/^\[\[(?:photo(?:-url)?:|story[:\-])/.test(text)) throw new Error('Invalid photo ID');
   if (
     source &&
     !db.one('SELECT 1 FROM messages WHERE key=? AND seq<=? AND epoch=?', source, row.seq, row.epoch)
@@ -66,9 +105,13 @@ async function sendReply(db, p) {
     throw new Error('Invalid photo ID');
   if (source && p.photo_base64) throw new Error('Choose one photo');
   let photo = null;
-  if (source || p.photo_base64) {
-    const input = source ? getPhoto(db, source) : Buffer.from(p.photo_base64, 'base64');
-    if (!source && input.toString('base64') !== p.photo_base64) throw new Error('Invalid photo');
+  if (remote || source || p.photo_base64) {
+    const input = remote
+      ? await publicPhoto(remote[1])
+      : source
+        ? getPhoto(db, source)
+        : Buffer.from(p.photo_base64, 'base64');
+    if (p.photo_base64 && input.toString('base64') !== p.photo_base64) throw new Error('Invalid photo');
     try {
       photo = await compact(input, 480, 24000, {
         story: marker?.[1].startsWith('story') ?? false,
@@ -81,7 +124,7 @@ async function sendReply(db, p) {
   }
   return db.transaction(() => {
     validate();
-    return reply(db, id, text, photo, source, overlay);
+    return reply(db, id, photo ? text : timetable(text), photo, source, overlay);
   });
 }
 
@@ -111,6 +154,11 @@ function query(db, name, p) {
     case 'vipa_chat_record':
       requirePolicy(db, key, true);
       return apply(db, key, p, p.raw);
+    case 'vipa_chat_task_status':
+      return chatTaskStatus(db, key);
+    case 'vipa_chat_task':
+      requirePolicy(db, key, true);
+      return chatTask(db, p, readTasks(db));
     case 'vipa_task': {
       const row = requirePolicy(db, key, false, p.policy_receipt);
       return queueTask(db, row, p, readTasks(db));
@@ -126,8 +174,31 @@ function query(db, name, p) {
   }
 }
 
+// Report only allowlisted schema paths. Never echo an unknown field name, value or receipt.
+function recordInputError(error) {
+  const path = error?.instancePath ?? '';
+  const field = path.match(/^\/(add|update)\/\d+\/(kcal|ts|date|estimated|fields|kind|text)(?:\/|$)/)?.[2];
+  const hints = {
+    kcal: 'Use a numeric integer without units',
+    ts: 'Omit report time or use HH:MM in Japan',
+    date: 'Use YYYY-MM-DD or omit the current date',
+    estimated: 'Use an array of supplied field names',
+    fields: 'Use an object with allowed attributes only',
+    kind: 'Use a supported observation kind',
+    text: 'Use a nonempty plain string',
+  };
+  const hint = field ? field + '. ' + hints[field] :
+    path === '/policy_receipt' ? 'receipt. Read vipa_criteria with this request ID and omit the receipt' :
+    'arguments. Check the batch schema and use only supported properties';
+  return new Error('Rejected before write. Invalid ' + hint);
+}
+
 export async function callTool(db, env, name, args = {}) {
-  if (!Object.hasOwn(schema, name) || !schema[name](args)) throw new Error('Invalid arguments');
+  if (!Object.hasOwn(schema, name)) throw new Error('Invalid arguments');
+  if (!schema[name](args)) {
+    if (name === 'vipa_record') throw recordInputError(schema[name].errors?.[0]);
+    throw new Error('Invalid arguments');
+  }
   if (args.text != null) {
     args.text = args.text.trim();
     if (!args.text) throw new Error('Missing text');
@@ -135,6 +206,14 @@ export async function callTool(db, env, name, args = {}) {
   if (args.evidence != null && !args.evidence.trim()) throw new Error('Missing evidence');
   if (args.reply != null && !args.reply.trim()) throw new Error('Missing reply');
   const id = args.request_id;
+  if (id?.startsWith('sos-') && name !== 'vipa_criteria') {
+    if (name !== 'vipa_reply' || args.photo_id || args.photo_base64) throw new Error('SOS accepts text replies only');
+    return db.transaction(() => {
+      requirePolicy(db, id, false, args.policy_receipt);
+      db.run('UPDATE sos_requests SET answer=? WHERE key=?', args.text, id);
+      return [block('queued')];
+    });
+  }
   if (name === 'vipa_photo') return [image(getPhoto(db, id))];
   if (name === 'vipa_criteria')
     return db.transaction(() => {
@@ -147,8 +226,17 @@ export async function callTool(db, env, name, args = {}) {
   if (name === 'vipa_reply') return [block(await sendReply(db, args))];
   if (name === 'vipa_routine') {
     const result = schedule(db, args.date ?? day());
-    if (args.include_tasks !== false)
+    if (args.include_tasks !== false) {
       result.google_tasks = db.get('tasksKey') ? readTasks(db) : await tasks(env);
+      if (db.get('active') && writable(db) && result.google_tasks.open)
+        result.google_tasks_chat = {
+          tool: 'vipa_chat_task',
+          status_tool: 'vipa_chat_task_status',
+          actions: ['create', 'edit', 'complete', 'delete'],
+          browser_required: false,
+          busy: !!db.get('taskJob'),
+        };
+    }
     return [block(result)];
   }
   return [block(db.transaction(() => query(db, name, args)))];
@@ -172,6 +260,7 @@ async function rpc(db, env, method, p) {
         [
           'vipa_reply',
           'vipa_task',
+          'vipa_chat_task',
           'vipa_record',
           'vipa_set_review',
           'vipa_chat_record',

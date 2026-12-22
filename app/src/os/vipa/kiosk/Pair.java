@@ -20,7 +20,7 @@ public final class Pair extends BroadcastReceiver {
             if (changed) {
                 sp.edit().remove("lastSeq").commit();
                 c.getSharedPreferences("vipa-plan", 0).edit().clear().commit();
-                PhonePlan.apply(c, null);
+                PhonePlan.restore(c);
             }
             MainActivity.initServer(c);
             setResultCode(1);

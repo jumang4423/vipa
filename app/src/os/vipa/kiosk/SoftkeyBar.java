@@ -3,7 +3,10 @@ package os.vipa.life;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 
 /** Match the KYF39 four-key guide. The firmware strips custom fonts from its labels. */
 final class SoftkeyBar extends View {
@@ -35,6 +38,39 @@ final class SoftkeyBar extends View {
         invalidate();
     }
 
+    private int pressed;
+    private float downX, downY;
+
+    // Pointer mode can deliver a click instead of a keypad event. Ignore stale
+    // clicks outside the labelled actions and gestures that move between them.
+    int photoTap(MotionEvent event) {
+        int action = event.getActionMasked();
+        float x = event.getX(), y = event.getY();
+        int side = Math.round(getWidth() * 175f / 480);
+        int key = 0;
+        if (y >= getHeight() / 2 && y < getHeight()) {
+            if (x >= 0 && x < side) key = KeyEvent.KEYCODE_F3;
+            if (x >= getWidth() - side && x < getWidth() && "Send".equals(labels[3]))
+                key = KeyEvent.KEYCODE_F4;
+        }
+        if (action == MotionEvent.ACTION_DOWN) {
+            pressed = key;
+            downX = x;
+            downY = y;
+        } else {
+            int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+            if (key != pressed || Math.abs(x - downX) > slop || Math.abs(y - downY) > slop
+                || event.getPointerCount() != 1 || action == MotionEvent.ACTION_CANCEL)
+                pressed = 0;
+            if (action == MotionEvent.ACTION_UP) {
+                int result = pressed;
+                pressed = 0;
+                return result;
+            }
+        }
+        return 0;
+    }
+
     @Override protected void onDraw(Canvas canvas) {
         int w = getWidth(), h = getHeight();
         int side = Math.round(w * 175f / 480);
@@ -62,6 +98,7 @@ final class SoftkeyBar extends View {
         for (int i = 0; i < 4; i++) {
             int x = (i % 2 == 0) ? side/2 : w-side/2;
             int y = (i < 2 ? h/4 : h*3/4) + baseline;
+            if (i == 3 && "Send".equals(labels[i])) paint.setColor(0xFFAFF3D8);
             canvas.drawText(labels[i], x, y, paint);
         }
     }

@@ -31,12 +31,16 @@ installation, a migration or a change to an existing setup.
   Review the data flows and Free limits, then follow the
   [cloud setup and migration guide](cloud/MIGRATION.md). Connect
   [Google Tasks](cloud/TASKS.md) to create, rename, schedule, complete or
-  delete a task by voice. Deletion requires a second phone message.
+  delete a task by voice or in ordinary Dot chat. Confirm deletion in the same place.
 - **[Mac](INSTALL.md)** keeps records on your Mac and uses ngrok. The Mac
   must stay awake and online. The setup instructions below cover this option.
 
-Use one active service and one VIPA inbox at a time. The phone controls are
-the same on both. VIPA uses Japan time. Each installation belongs to one owner.
+Use one active service and one VIPA inbox at a time. Have your
+[main Dot](https://chatgpt.com/dots) create and manage the inbox and recurring
+VIPA checks. For Cloud, specify **VIPA Cloud**. Use Scheduled to check the
+result. Creating a task in ordinary ChatGPT can send events to a different
+conversation. Follow the [Dot setup and recovery steps](server/DOT.md#where-to-schedule-vipa).
+VIPA uses Japan time. Each installation belongs to one owner.
 
 ## Work on the code
 
@@ -56,6 +60,9 @@ hours, edits, data protection and rollback.
 
 ## Everyday use
 
+Press **Switch** to see today's routine and timed calendar events, including
+finished events until midnight in Japan.
+
 ### Fast replies
 
 The Mac can answer a few exact read-only questions directly, including
@@ -65,11 +72,17 @@ It uses logged meals or fresh timed calendar entries. It can also answer
 Japanese equivalents work too. Ambiguous requests and edits still go to Dot.
 `VIPA ping` always tests the full agent path.
 
-On Dot requests, the inbox receives the full VIPA rules with the event.
-Only the VIPA inbox needs the updated [task instructions](server/DOT.md).
-Regular Dot conversations and shared memory stay separate.
+The inbox receives the applicable VIPA instructions with each ordinary text
+event or reads them through the paired plugin. Keep the phone rules and
+notifications scoped to VIPA. The same Dot can use relevant native notes
+when available. A familiar reply alone cannot confirm a saved preference.
 
 ### Notifications and battery life
+
+New replies and alerts request two 900 ms vibrations with a 250 ms pause.
+While VIPA is open, incoming chat notifications have no sound and disappear
+after 2.5 seconds. Android notification restrictions and quiet messages
+still apply. A synced reminder and its matching chat entry alert only once.
 
 Opening VIPA syncs immediately. When you leave the app it checks for missed
 messages and waits for any outstanding reply. Once idle, the phone wakes for
@@ -80,10 +93,10 @@ Today’s and tomorrow’s plans and synced reminders are saved on the phone.
 Calendar alerts fire locally 30 minutes before the start, even offline.
 Changes and cancellations take effect after a successful sync.
 
-To change a check, edit Scheduled or ask your Dot. Follow
+To change a check, ask your main Dot and follow
 [the timing sync instructions](server/DOT.md#keep-the-phones-wake-times-in-sync).
-No phone rebuild is needed. Direct edits may take until a subsequent check to
-reach the phone.
+No phone rebuild is needed. The service handles enabled private reviews and
+the phone handles offline alerts. Leave those jobs out of Dot schedules.
 
 ### What leaves the phone
 
@@ -119,7 +132,7 @@ The phone fetches the latest 16 messages first. Press Up at the top for older on
 
 ## Photos
 
-Choose **Menu → Camera** to take a picture or **Menu → Library** to select a saved photo. On the preview, press **Text** to type or **Voice** to dictate in Japanese or English. Press **Stop** to transcribe, or let the recording stop at 45 seconds. Dictation uses the configured Groq service and appends to the draft. Review or edit with **Text**, then press **OK** to send one photo with its caption. OK also sends an uncaptioned photo. Cancel discards the draft. Closing the phone while recording discards that take. VIPA keeps the framing, corrects JPEG orientation and strips metadata. It queues one JPEG per send, up to 768 pixels on the long side and 48,000 bytes. A full upload takes about three seconds at 128 kbps before network overhead, caption and retries. Visible chat previews download one at a time, up to 480 pixels and 24,000 JPEG bytes each. Background polls carry IDs only.
+Choose **Menu → Camera** to take a picture or **Menu → Library** to select a saved photo. On the preview, press **Text** to type or **Voice** to dictate in Japanese or English. Press **Stop** to transcribe, or let the recording stop at 45 seconds. Dictation uses the configured Groq service and appends to the draft. Review or edit with **Text**. Press the center key or bottom-right **Send** to send the photo with or without a caption. Bottom-left **Cancel** discards it. Send is unavailable during recording and transcription. Closing the phone while recording discards that take. VIPA keeps the framing, corrects JPEG orientation and strips metadata. It queues one JPEG per send, up to 768 pixels on the long side and 48,000 bytes. A full upload takes about three seconds at 128 kbps before network overhead, caption and retries. Visible chat previews download one at a time, up to 480 pixels and 24,000 JPEG bytes each. Background polls carry IDs only.
 
 From the Mac, run `./vipa photo "/path/to/image.jpg" "Optional caption"` to queue an image for the paired phone. JPEG, PNG and WebP files up to 16 MB and 24 megapixels are supported. The command prints the photo ID. The current thread's compressed JPEG can be retrieved with `./vipa export-photo PHOTO_ID /path/to/new-file.jpg`. Existing files are never overwritten.
 
@@ -129,4 +142,4 @@ The active backend keeps compressed JPEGs alongside message history in SQLite. C
 
 ## Handset font
 
-VIPA bundles Misaki Gothic (美咲ゴシック), copyright © 2002–2021 Num Kadoma, for English and Japanese. The TrueType asset is unpacked from the portfolio’s `public/fonts/misaki_gothic.woff`. Android controls and the local WebView share one file, so displaying text requires no font download.
+VIPA uses [DotGothic16](https://github.com/google/fonts/tree/main/ofl/dotgothic16) for Android controls and the local WebView. The app bundles the unmodified font and its [SIL Open Font License 1.1](app/src/os/vipa/kiosk/assets/OFL-DotGothic16.txt). No font download is needed. Cloud Story previews still use Misaki Gothic (美咲ゴシック), copyright © 2002–2021 Num Kadoma.

@@ -6,6 +6,17 @@ first. The cloud route requires a Dot with custom MCP, OAuth and event tasks.
 Keep one active backend and one monitoring inbox. For a guided setup,
 start with [the Dot conversation](../SETUP.md).
 
+**Schedule the inbox and every requested recurring check in the owner's
+[main Dot](https://chatgpt.com/dots) using VIPA Cloud.** Never create them
+in ordinary ChatGPT. [MCP Events](https://developers.openai.com/plugins/build/mcp-events)
+can deliver to either kind of conversation. A listing in Scheduled alone
+does not establish where a task runs.
+
+**Already paired to Cloud but using the wrong chat?** Follow
+[the task move and recovery procedure](../server/DOT.md#move-an-existing-task-to-the-main-dot).
+This only changes task bindings. Keep the existing Worker, credentials,
+data and handset pairing. Skip deployment, import and backend cutover.
+
 ## 1. Prepare the checkout
 
 Use a private terminal at the repository root. Keep this shell open and
@@ -98,8 +109,10 @@ Keep the phone online until all
 outgoing items and replies finish. Confirm `./vipa check` reports zero
 outstanding turns. Stop sending and editing records. In
 [Scheduled](https://chatgpt.com/scheduled), record the VIPA task bindings
-and active states privately, then pause the VIPA timers and Mac inbox.
-Leave unrelated tasks alone.
+and active states privately. Match them to their source conversations and
+the main Dot's activity. Verify that the main Dot has the Cloud plugin and
+event support before pausing active VIPA timers and the Mac inbox. Keep
+paused, expired and unrelated tasks unchanged.
 
 Run as the logged-in owner. `disable` prevents relaunch after login.
 `bootout` unloads the running services. Keep both plist files for rollback.
@@ -141,9 +154,11 @@ size limit or overwrite an existing object.
 
 ## 5. Activate and pair
 
-1. Use the [inbox instructions](../server/DOT.md#required-inbox) for one
-   **VIPA Cloud** event task. Choose `vipa.message.received` and confirm
-   **Monitoring** in Scheduled. Bind VIPA tool calls to the cloud plugin.
+1. In the main Dot, follow the [inbox instructions](../server/DOT.md#required-inbox).
+   Have the Dot subscribe to **VIPA Cloud** → `vipa.message.received`.
+   Check the creating Dot task, plugin and **Monitoring** state. Keep the
+   old Mac inbox paused. A new Cloud subscription replaces the prior Cloud
+   destination, including on an already paired installation.
    For writable Google Tasks, apply the [inbox change](TASKS.md#connect-or-upgrade).
    Confirm `./vipa cloud status` shows `subscribed=True`.
 2. Run the first activation and the server-to-Dot probe.
@@ -154,8 +169,9 @@ size limit or overwrite an existing object.
    ```
 
    `start` verifies the frozen source again. Expect `active=True` and a
-   matching **VIPA pong**. A timeout warrants checking the inbox run and
-   pending status before retrying.
+   matching **VIPA pong**. Correlate that reply with the main Dot's run and
+   check for duplicates. The probe adds a quiet message pair. If it times
+   out, check the run and pending status before taking another action.
 3. Attach one authorized phone by USB with its lid open. Check
    `adb get-state` returns `device`. Run `./vipa cloud pair` and allow network
    access. If the app reports unsent items, keep its data intact and return
@@ -166,8 +182,11 @@ size limit or overwrite an existing object.
    background reply with the lid closed. Repeat the phone check away from
    the Mac's network. The command-line probe alone cannot prove phone delivery.
 5. For a new installation, [create and link the selected checks](../server/DOT.md#scheduled-checks)
-   only if requested. For a migration, rebind the original VIPA timers to the
-   cloud plugin, keeping their IDs, times and enabled states. Verify the live list and
+   in the main Dot only if requested. For a migration, restore only checks
+   that were active before the freeze. Rebind each verified Dot task to
+   **VIPA Cloud** and preserve times, weekdays and approved prompts. For
+   a replacement, [link its new ID](../server/DOT.md#scheduled-checks)
+   before syncing. Verify the source, next run and live list, then
    [sync the complete timing snapshot](../server/DOT.md#keep-the-phones-wake-times-in-sync).
    Check `vipa_schedule` for review settings, task IDs and quiet hours.
    Do not add Dot timers for private reviews.
@@ -225,7 +244,8 @@ reopen the phone to refresh its cached plan and calendar alerts.
    reminders and already delivered alerts before restarting. The JSON export
    is an application snapshot. It cannot replace `life.sqlite`. If the copies
    differ and reconciliation is pending, keep the Mac stopped. To continue
-   on cloud, restore its inbox, run `./vipa cloud resume` and restore its timers.
+   on Cloud, verify the original Cloud inbox subscription, run
+   `./vipa cloud resume` and restore only previously active timers.
 3. For an existing Mac installation with its original settings and plists,
    restore the services as the logged-in owner.
 
@@ -242,6 +262,7 @@ reopen the phone to refresh its cached plan and calendar alerts.
    [Mac OAuth](../INSTALL.md#3-connect-your-dot) if needed. Run
    `./vipa mac check`, `./vipa mac ping` and `./vipa mac pair`. Verify a phone round trip
    and resync the plan. Restore the previous timer bindings and active states.
+   Verify the restored route and [sync its timed checks](../server/DOT.md#keep-the-phones-wake-times-in-sync).
    After verification remove only `$VIPA_HOME/cloud/paired` to restore Mac CLI defaults.
    Leave cloud delivery stopped. Stopping a Worker does not erase its data
    or revoke credentials.

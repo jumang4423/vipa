@@ -89,11 +89,6 @@ function poll(immediate) {
         oldest = 0;
         more = false;
         loadingOlder = false;
-        if (window.vipa && window.vipa.seen) {
-          try {
-            window.vipa.seen(0);
-          } catch (e) {}
-        }
         hideTyping();
       }
       var follow = !threadScrolls() || thread.scrollTop + thread.clientHeight >= thread.scrollHeight - 8;
@@ -105,13 +100,6 @@ function poll(immediate) {
         if (ms[i].role === 'assistant' && !ms[i].quiet) unread = true;
         since = ms[i].seq;
         fresh++;
-      }
-      // tell the Java side what has actually been drawn: a message seen here must not
-      // be announced again when the phone is closed
-      if (!document.hidden && window.vipa && window.vipa.seen) {
-        try {
-          window.vipa.seen(since);
-        } catch (e) {}
       }
       var lastRole = fresh ? ms[ms.length - 1].role : null;
       if (d.pending) showTyping('', d.pending);

@@ -1,63 +1,57 @@
 var thread = document.getElementById('thread');
 var typing = document.getElementById('typing');
 var typingText = document.getElementById('typing-text');
-/* ---------- markdown (just enough) ---------- */
+/* Small Markdown subset for the offline Android 5.1 WebView. Escape text once,
+   then emit only known tags. Never run another substitution over generated HTML. */
 function esc(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 function inline(s) {
-  s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
-  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>');
-  return s;
+  return esc(s).replace(
+    /\\([\\*_`\[\]])|`([^`]+)`|\*\*([^*]+)\*\*|__([^_]+)__|\[([^\]\[]+)\]\((https?:\/\/[^\s()]+)\)|\*([^*\s][^*]*?)\*/g,
+    function (match, literal, code, bold, altBold, label, url, emphasis) {
+      if (literal) return literal;
+      if (code) return '<code>' + code + '</code>';
+      if (bold || altBold) return '<strong>' + (bold || altBold) + '</strong>';
+      if (label) return '<a href="' + url + '">' + label + '</a>';
+      return '<em>' + emphasis + '</em>';
+    }
+  );
 }
 function md(src) {
-  var lines = esc(src).split('\n'),
+  var lines = String(src).replace(/\r\n?/g, '\n').split('\n'),
     out = [],
+    item = /^\s*(?:([-*+])|(\d{1,9})[.)])\s+(.+)$/,
     i = 0;
   while (i < lines.length) {
-    var l = lines[i];
+    var l = lines[i++], m;
+    if (!l.trim()) continue;
     if (/^\s*```/.test(l)) {
       var buf = [];
+      while (i < lines.length && !/^\s*```/.test(lines[i])) buf.push(lines[i++]);
       i++;
-      while (i < lines.length && !/^\s*```/.test(lines[i])) {
-        buf.push(lines[i]);
+      out.push('<pre>' + esc(buf.join('\n')) + '</pre>');
+    } else if ((m = l.match(/^\s*(#{1,6})\s+(.+)$/))) {
+      var h = 'h' + Math.min(3, m[1].length);
+      out.push('<' + h + '>' + inline(m[2]) + '</' + h + '>');
+    } else if ((m = l.match(item))) {
+      var ordered = !!m[2], tag = ordered ? 'ol' : 'ul', n = Number(m[2]);
+      out.push('<' + tag + '>');
+      do {
+        out.push('<li><span class="mark">' + (ordered ? n++ + '.' : '') +
+          '</span><span class="entry">' + inline(m[3]) + '</span></li>');
+        m = i < lines.length && lines[i].match(item);
+        if (!m || !!m[2] !== ordered) break;
         i++;
-      }
-      i++;
-      out.push('<pre><code>' + buf.join('\n') + '</code></pre>');
-      continue;
+      } while (true);
+      out.push('</' + tag + '>');
+    } else if (/^\s*>\s?/.test(l)) {
+      out.push('<blockquote>' + inline(l.replace(/^\s*>\s?/, '')) + '</blockquote>');
+    } else if (/^\s*---+\s*$/.test(l)) {
+      out.push('<hr>');
+    } else {
+      out.push('<p>' + inline(l) + '</p>');
     }
-    if (/^\s*[-*+]\s+/.test(l)) {
-      var ul = [];
-      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
-        ul.push('<li>' + inline(lines[i].replace(/^\s*[-*+]\s+/, '')) + '</li>');
-        i++;
-      }
-      out.push('<ul>' + ul.join('') + '</ul>');
-      continue;
-    }
-    if (/^\s*\d+[.)]\s+/.test(l)) {
-      var ol = [];
-      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
-        ol.push('<li>' + inline(lines[i].replace(/^\s*\d+[.)]\s+/, '')) + '</li>');
-        i++;
-      }
-      out.push('<ol>' + ol.join('') + '</ol>');
-      continue;
-    }
-    var h = l.match(/^(#{1,4})\s+(.*)$/);
-    if (h) {
-      out.push('<h3>' + inline(h[2]) + '</h3>');
-      i++;
-      continue;
-    }
-    if (/^\s*$/.test(l)) {
-      i++;
-      continue;
-    }
-    out.push('<p>' + inline(l) + '</p>');
-    i++;
   }
   return out.join('');
 }

@@ -212,6 +212,9 @@ function checkReport(source, date, at) {
   const text = source.raw.normalize('NFKC').trim().toLowerCase();
   // A report with multiple sentences may contain both a question and a fact.
   if (/[。!?\n]|\.\s/.test(text.replace(/[。.!?]+$/u, ''))) return;
+  // A single instruction about future entries is not itself an observation.
+  if (/^(?:(?:毎回|今後|これから|いつも|今度から|(?:食事|睡眠)?の?記録[はをの]|書式|.{0,24}次から.{0,12}記録).*(?:書き言葉|文体|書式|要点だけ|記録するよう|まとめて保存するよう|メモして|覚えて|忘れて|撤回|記憶して)|(?:メモリ[ーに]|覚えて|忘れて).*(?:記録|書式|好み))/u.test(text) && !/食べた|食べました|飲んだ|飲みました|寝た|寝ました|起きた|起きました/.test(text))
+    throw new Error('a preference is not a report');
   const question = /(\?|ですか|ますか|ましたか|でしょうか)[。.!]*$/u.test(text);
   const requested =
     /記録して|残して|訂正して|消して|(?:please|can you|could you) (?:log|record|correct|delete)\b/.test(text);

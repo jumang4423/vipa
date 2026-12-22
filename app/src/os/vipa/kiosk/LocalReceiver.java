@@ -8,6 +8,6 @@ import android.content.Intent;
 public class LocalReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent intent) {
-        PhonePlan.apply(c, null);
+        PhonePlan.restore(c);
     }
 }

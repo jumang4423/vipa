@@ -1,6 +1,6 @@
 // Per-feed Google Calendar cache. A failed refresh must never borrow another feed's data.
 import ICAL from 'ical.js';
-import { clock, digest, iso, now } from './util.js';
+import { clock, day, digest, iso, now } from './util.js';
 
 const HOUR = 3_600_000;
 const DAY = HOUR * 24;
@@ -170,6 +170,7 @@ export async function refreshCalendar(db, urls, names = []) {
   const bodies = await Promise.all(urls.map((url) => download(url).catch(() => null)));
   const prior = db.get('calendar');
   const at = now();
+  const from = Date.parse(day(at) + 'T00:00:00+09:00');
   const horizon = at + 7 * DAY;
   const changed = [];
   const feeds = urls.map((url, index) => {
@@ -186,14 +187,15 @@ export async function refreshCalendar(db, urls, names = []) {
     // Ignore Google's volatile export stamps. Keep a spare day of expanded
     // occurrences so identical feeds need no parsing or raw-cache I/O on most runs.
     const hash = body ? digest(body.replace(/^DTSTAMP:[^\r\n]*/gm, '')) : old?.hash;
-    if (old && old.hash === hash && old.until >= horizon) return body ? { ...old, at } : old;
+    if (old && old.hash === hash && old.from <= from && old.until >= horizon)
+      return body ? { ...old, at } : old;
     const raw = body ?? (old && db.get(key));
     if (!raw) return old;
     const until = horizon + DAY;
     try {
-      const instances = expand(raw, at - 6 * HOUR, until);
+      const instances = expand(raw, from, until);
       if (body && old?.hash !== hash) changed.push([key, body]);
-      return { source, hash, at: body ? at : old.at, until, instances };
+      return { source, hash, at: body ? at : old.at, from, until, instances };
     } catch {
       return old;
     }
@@ -202,7 +204,7 @@ export async function refreshCalendar(db, urls, names = []) {
   const events = [];
   for (const [feed, cache] of feeds.entries()) {
     for (const event of cache?.instances ?? []) {
-      if (Date.parse(event.end) <= at - 6 * HOUR || Date.parse(event.start) >= horizon) continue;
+      if (Date.parse(event.end) <= from || Date.parse(event.start) >= horizon) continue;
       const key = eventKey(event);
       if (seen.has(key)) continue;
       seen.add(key);

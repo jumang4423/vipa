@@ -6,7 +6,8 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.os.PowerManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -24,20 +25,24 @@ import org.json.JSONObject;
  */
 final class Box {
     private static final String TAG = "VIPA";
+    private static final int NOTICE = 3000, IN_APP = 3001;
+    private static final long[] VIBRATION = {0, 900, 250, 900};
+    private static final Handler dismiss = new Handler(Looper.getMainLooper());
 
     /** The request in flight, so a network change can cancel it instead of waiting it out. */
     private static volatile HttpURLConnection current = null;
 
     private Box() {}
 
-    static void abort() {
+    static boolean abort() {
         HttpURLConnection c = current;
         if (c == null)
-            return;
+            return false;
         try {
             c.disconnect();
         } catch (Throwable ignored) {
         }
+        return true;
     }
 
     /** GET path and parse it. Returns null on a non-200. Throws on network trouble. */
@@ -104,66 +109,36 @@ final class Box {
         }
     }
 
-    /** Apply one response: advance the cursor, notify if nobody is looking. */
+    /** Claim alert IDs and sequence numbers together, even across a foreground handoff. */
     static synchronized void consume(Context ctx, JSONObject o) {
         if (o == null)
             return;
         try {
             SharedPreferences sp = ctx.getSharedPreferences("vipa", 0);
-            // Presence, not value: 0 is a real cursor (the box was just emptied).
-            int last = sp.contains("lastSeq") ? sp.getInt("lastSeq", 0) : -1;
-            int seq = o.optInt("last", 0);
-            if (o.optBoolean("rewind")) {
-                sp.edit().putInt("lastSeq", seq).apply();
-                return;
+            int last = sp.getInt("lastSeq", -1);
+            String local = PhonePlan.apply(ctx, o);
+            // /thread has no "last". Its newest row is the cursor, even on a cold resume.
+            InboxBatch batch = new InboxBatch(last, !o.has("last"));
+            JSONArray messages = o.getJSONArray("messages");
+            for (int i = 0; i < messages.length(); i++) {
+                JSONObject m = messages.getJSONObject(i);
+                batch.add(m.getInt("seq"), m.optString("role"), m.optBoolean("quiet"),
+                    m.optString("text"), !m.isNull("photo"));
             }
-            if (seq <= last)
-                return;
-            JSONArray arr = o.optJSONArray("messages");
-            if (arr == null || arr.length() == 0)
-                return;
-            sp.edit().putInt("lastSeq", seq).apply();
-            Log.i(TAG, "poll seq=" + seq + " last=" + last);
-
-            StringBuilder text = new StringBuilder();
-            for (int k=0; k<arr.length(); k++) {
-                JSONObject m = arr.getJSONObject(k);
-                if (m.optInt("seq")>last && !m.optBoolean("quiet") && "assistant".equals(m.optString("role"))) {
-                    if (text.length()>0) text.append("\n");
-                    text.append(m.optString("text"));
-                }
+            int next = o.optBoolean("rewind") ? o.getInt("last") : batch.last;
+            if (next != last) {
+                sp.edit().putInt("lastSeq", next).apply();
+                Log.i(TAG, "poll seq=" + next + " last=" + last);
             }
-            if (text.length()==0)
-                return;
-            if (MainActivity.visible && isScreenOn(ctx))
-                return;
-            notify(ctx, text.toString());
+            String text = batch.message(local);
+            if (!text.isEmpty())
+                notify(ctx, text, local.isEmpty() && MainActivity.inForeground(ctx));
         } catch (Throwable t) {
             Log.i(TAG, "consume FAIL " + t.getClass().getSimpleName());
         }
     }
 
-    /** Only acknowledge messages drawn while the screen was visible. */
-    static void seen(Context ctx, int seq) {
-        if (seq < 0 || !MainActivity.visible || !isScreenOn(ctx)) return;
-        try {
-            SharedPreferences sp = ctx.getSharedPreferences("vipa", 0);
-            if (seq > sp.getInt("lastSeq", 0))
-                sp.edit().putInt("lastSeq", seq).apply();
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private static boolean isScreenOn(Context c) {
-        try {
-            PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
-            return pm.isScreenOn();
-        } catch (Throwable t) {
-            return true;
-        }
-    }
-
-    /** /sdcard/vipa-notify.<ext> if present, else the system default. */
+    /** /sdcard/vipa-notify.<ext> if present, otherwise vibration only. */
     private static android.net.Uri notificationSound() {
         for (String n :
             new String[] {"vipa-notify.wav", "vipa-notify.mp3", "vipa-notify.m4a", "vipa-notify.ogg"}) {
@@ -174,7 +149,7 @@ final class Box {
         return null;
     }
 
-    static void notify(Context ctx, String text) {
+    static void notify(Context ctx, String text, boolean inApp) {
         try {
             NotificationManager nm =
                 (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -193,25 +168,21 @@ final class Box {
                                           .setStyle(new Notification.BigTextStyle().bigText(text))
                                           .setContentIntent(pi)
                                           .setAutoCancel(true)
+                                          .setVibrate(VIBRATION)
                                           .setWhen(System.currentTimeMillis());
-            android.net.Uri snd = notificationSound();
+            android.net.Uri snd = inApp ? null : notificationSound();
             if (snd != null)
                 nb.setSound(snd);
-            // The notification asks for the same pattern; the direct call below is what actually
-            // runs on this handset, since the system only vibrates for notifications when its
-            // own "vibrate on notification" setting is on.
-            long[] buzz = {0, 450}; // one pulse, once
-            nb.setVibrate(buzz);
-            nm.notify(3000, nb.build());
-
-            android.os.Vibrator v = (android.os.Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
-            if (v != null) {
-                v.vibrate(buzz, -1);
-                Log.i(TAG, "vibrate once (" + buzz[1] + "ms)");
-            } else {
-                Log.i(TAG, "vibrate: no vibrator service");
+            // Let Android enforce notification restrictions. A direct Vibrator call would
+            // compete with this pattern and could bypass the user's notification settings.
+            int id = inApp ? IN_APP : NOTICE;
+            nm.notify(id, nb.build());
+            Log.i(TAG, "notification requested id=" + id + " pattern=" + java.util.Arrays.toString(VIBRATION));
+            if (inApp) {
+                // Cancelling earlier can cut off the second pulse. Leave background alerts alone.
+                dismiss.removeCallbacksAndMessages(null);
+                dismiss.postDelayed(() -> nm.cancel(IN_APP), 2500);
             }
-            Log.i(TAG, "notified");
         } catch (Throwable t) {
             Log.i(TAG, "notify FAIL " + t.getClass().getSimpleName());
         }

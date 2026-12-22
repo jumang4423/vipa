@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const assets = __dirname + '/src/os/vipa/kiosk/assets/';
 const html = fs.readFileSync(assets + 'index.html', 'utf8');
-const requests = [], callbacks = [], drawn = [], seen = [];
+const requests = [], callbacks = [], drawn = [];
 let visibility, typing = true;
 const element = {
   addEventListener() {}, setAttribute() {}, removeAttribute() {},
@@ -19,7 +19,7 @@ const ctx = vm.createContext({
   },
   window: {
     addEventListener() {},
-    vipa: { request(id, path) { requests.push({id, path}); }, seen(seq) { seen.push(seq); } }
+    vipa: { request(id, path) { requests.push({id, path}); } }
   },
   setTimeout(cb) { callbacks.push(cb); },
   setInterval() {}
@@ -50,7 +50,7 @@ ctx.receive(requests[0].id, reply);
 assert.equal(drawn.length, 0);
 ctx.receive(requests[1].id, reply);
 assert.deepEqual(drawn, ['VIPA pong']);
-assert.deepEqual(seen, [13]);
+assert.equal(ctx.since, 13);
 assert.equal(typing, false);
 callbacks.shift()();
 assert.match(requests[2].path, /since=13&timeout=230/);
@@ -157,7 +157,7 @@ function deliverToPanel(messages) {
   ctx.pollForce();
   ctx.receive(requests.at(-1).id, JSON.stringify({messages}));
   assert.equal(drawn.at(-1), messages.at(-1).text);
-  assert.equal(seen.at(-1), messages.at(-1).seq);
+  assert.equal(ctx.since, messages.at(-1).seq);
 }
 deliverToPanel([{seq:16,role:'assistant',text:'Late check',quiet:true}]);
 assert.deepEqual(badges, []);
@@ -176,3 +176,30 @@ assert.equal(ctx.healthTitle({kind:'meal',kcal:0,p:0}), '0 kcal · 0 g protein')
 assert.equal(ctx.healthTitle({kind:'meal',kcal:420,p:7,estimated:['kcal']}), '~420 kcal · 7 g protein');
 assert.equal(ctx.healthTitle({kind:'meal',p:8,estimated:['p']}), '~8 g protein');
 console.log('Observation labels, measured, missing, zero and estimated nutrition passed.');
+
+// A finished meeting stays visible but cannot eclipse the current routine.
+const rows = [
+  {at:'07:00', title:'Work'},
+  {at:'10:00', until:'11:00', title:'Meeting', cal:true}
+];
+assert.equal(ctx.currentIndex(rows, 10 * 60), 1);
+assert.equal(ctx.currentIndex(rows, 11 * 60), 0);
+assert.equal(ctx.currentIndex(rows, 23 * 60 + 59), 0);
+assert.equal(rows.length, 2);
+console.log('Finished calendar entries and current routine passed.');
+
+// The WebView renders assistant Markdown but never treats a user message as markup.
+assert.equal(ctx.md('記録しました。'), '<p>記録しました。</p>');
+assert.equal(ctx.md('## 駅から図書館\r\n**徒歩5分**'), '<h2>駅から図書館</h2><p><strong>徒歩5分</strong></p>');
+const steps = ctx.md('1. 東口へ\n1. **右折**\n- 信号が目印\n+ 入口は左\n3) 正面へ');
+assert.match(steps, /<ol>.*1\.<\/span>.*2\.<\/span>.*<strong>右折<\/strong>.*<\/ol><ul>.*<\/ul><ol>.*3\./);
+assert.equal((steps.match(/<li>/g) || []).length, 5);
+assert.equal(ctx.md('> 予定\n---\n`**字**`'), '<blockquote>予定</blockquote><hr><p><code>**字**</code></p>');
+assert.equal(ctx.md('```html\n<img>\n**そのまま**\n```'), '<pre>&lt;img&gt;\n**そのまま**</pre>');
+assert.match(ctx.md('[例](https://example.org/a?x=1&y=2)'), /href="https:\/\/example.org\/a\?x=1&amp;y=2"/);
+assert.doesNotMatch(ctx.md('<img src=x onerror="x">[x](javascript:alert(1)) [x](data:x) [x](file:///x)'), /<img|<a /);
+assert.doesNotMatch(ctx.md('[x](https://example.org/" onload="x) **<svg>**'), /<svg|<a /);
+assert.equal(ctx.md('あ'.repeat(8000)).length, 8007);
+assert.equal(addBubble('user', '**literal**').textContent, '**literal**');
+assert.equal(addBubble('assistant','**確認**').innerHTML,'<p><strong>確認</strong></p>');
+console.log('Japanese Markdown, lists, literal text, code and inert HTML passed.');

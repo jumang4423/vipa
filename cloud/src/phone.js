@@ -8,6 +8,7 @@ import { bundle } from './sync.js';
 import { compact } from './media.js';
 import { clearThread, getPhoto, pending } from './messages.js';
 import { recognize, uploadVoice } from './voice.js';
+import { sos } from './sos.js';
 
 export { getPhoto, pending, recognize };
 
@@ -111,6 +112,7 @@ export function submit(db, key, text, photo = null) {
 
 export async function phone(db, env, request, listen) {
   const { pathname: path, searchParams: p } = new URL(request.url);
+  if (path === '/api/sos') return sos(db, request, listen);
   if (request.method === 'GET') {
     if (path === '/api/health') return json({ ok: true, stt: !!env.GROQ_API_KEY, lan: [], version: 2 });
     if (path === '/api/schedule') return json(schedule(db, day()));
@@ -142,7 +144,7 @@ export async function phone(db, env, request, listen) {
   check(db.epoch() === epoch, 409);
   if (path === '/api/caption') return json({ text: await recognize(env, raw) });
   const key = request.headers.get('x-request-id');
-  check(key && /^[a-z0-9-]{16,64}$/.test(key));
+  check(key && !key.startsWith('sos-') && /^[a-z0-9-]{16,64}$/.test(key));
   let text,
     photo = null;
   if (path === '/api/in') {
@@ -151,6 +153,8 @@ export async function phone(db, env, request, listen) {
     } catch {
       throw new HttpError(400);
     }
+    // An outdated SOS client must never fall back to the chat.
+    check(!/^SOS(?:｜本人が話せないとき|アプリの自動照会)/.test(text), 409);
   } else if (path === '/api/photo') {
     check(raw.byteLength >= 3);
     const n = new DataView(raw).getUint16(0);

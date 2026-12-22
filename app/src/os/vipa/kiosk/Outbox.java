@@ -53,7 +53,7 @@ final class Outbox {
                     int code = send(file);
                     if (code == 202) {
                         delay = 3000;
-                        if (!MainActivity.visible) SyncService.start(app);
+                        if (!MainActivity.inForeground(app)) SyncService.start(app);
                     }
                     if (code != 202) {
                         if (code == 400 || code == 422 || code == 413 || code == 409) {

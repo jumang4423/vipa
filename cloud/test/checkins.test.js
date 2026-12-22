@@ -332,3 +332,19 @@ for (const time of ['17:02', '19:00'])
     assert.equal(messages().length, time === '17:02' ? 1 : 0);
     if (messages().length) assert.match(messages()[0].text, /7日中7日/);
   });
+
+test('migrating Dinner to the main Dot needs a matching ID and emits only once', (t) => {
+  const { db, send, log, messages } = setup(t, '18:00');
+  const settings = schedule(db);
+  assert.equal(settings.scheduling_policy.required_owner, 'main_dot');
+  assert.equal(settings.scheduling_policy.ownership_verified_by_server, false);
+  db.set('check_ids', { nutrition: 'old' });
+  save(db, { complete: true, observed_at: iso(), tasks: [{ id: 'new', time: '18:00' }] });
+  log('meal', { type: 'lunch' });
+  assert.equal(send('nutrition', '夕食案'), 'silent');
+  db.set('check_ids', { nutrition: 'new' });
+  assert.equal(send('nutrition', '夕食案'), 'queued');
+  assert.match(send('nutrition', '再送'), /^duplicate/);
+  assert.equal(messages().length, 1);
+  assert.deepEqual(schedule(db).local_reviews, settings.local_reviews);
+});

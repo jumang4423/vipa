@@ -85,7 +85,9 @@ export function status(db, env) {
     active: db.get('active', false),
     subscribed: !!db.one('SELECT 1 FROM subscriptions WHERE expires>?', now() / 1000),
     expires: db.one('SELECT MAX(expires) AS t FROM subscriptions').t,
-    pending: hasPending(db),
+    pending: hasPending(db) || !!db.get('taskJob'),
+    // SOS is separate from the chat queue but uses the same subscription.
+    pendingSos: !!db.one('SELECT 1 FROM sos_requests WHERE answer IS NULL AND ts>? LIMIT 1', now() - 360000),
     calendar: db.get('calendar')?.feeds?.map((x) => x?.at ?? null) ?? [],
     diary: db.one('SELECT count(*) AS n FROM diary WHERE deleted=0').n,
     messages: db.one('SELECT count(*) AS n FROM messages').n,
@@ -180,6 +182,7 @@ export async function owner(db, env, request) {
     case '/owner/tasks-revoke':
       db.transaction(() => {
         check(!db.get('taskJob'), 409);
+        db.run("DELETE FROM chat_tasks WHERE status='confirmation_required'");
         db.run(
           "DELETE FROM state WHERE k IN ('tasksKey','tasksSnapshot','tasksPairUntil','taskConfirm','tasksPollAt')",
         );
@@ -207,7 +210,7 @@ export async function owner(db, env, request) {
       db.set('active', true);
       break;
     case '/owner/stop':
-      check(!hasPending(db), 409);
+      check(!hasPending(db) && !db.get('taskJob'), 409);
       db.set('active', false);
       break;
     case '/owner/photo': {

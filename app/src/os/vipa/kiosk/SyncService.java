@@ -22,7 +22,7 @@ public final class SyncService extends IntentService {
 
     @Override
     protected void onHandleIntent(Intent i) {
-        if (MainActivity.visible)
+        if (MainActivity.inForeground(this))
             return;
         MainActivity.initServer(this);
         startForeground(1,
@@ -38,7 +38,7 @@ public final class SyncService extends IntentService {
         long end = android.os.SystemClock.elapsedRealtime() + 360000L;
         try {
             Outbox.kick(this);
-            while (!MainActivity.visible) {
+            while (!MainActivity.inForeground(this)) {
                 int last = getSharedPreferences("vipa", 0).getInt("lastSeq", 0);
                 int hold = pending ? PollTiming.HOLD_SECONDS : 0;
                 String path = "/api/wait?since=" + last + "&timeout=" + hold
@@ -46,11 +46,10 @@ public final class SyncService extends IntentService {
                 JSONObject o = Box.get(path, 12000, (hold + 25) * 1000);
                 if (o == null)
                     throw new java.io.IOException();
-                if (MainActivity.visible)
-                    return;
                 getSharedPreferences("vipa", 0).edit().remove("failures").apply();
-                PhonePlan.apply(this, o);
                 Box.consume(this, o);
+                if (MainActivity.inForeground(this))
+                    return;
                 pending = !o.isNull("pending");
                 long serverDelay = o.optLong("next_sync_at") - o.optLong("server_ms");
                 boolean more = o.getJSONArray("messages").length() >= 100;
@@ -64,7 +63,7 @@ public final class SyncService extends IntentService {
             }
         } catch (Exception e) {
             Log.w(TAG, "Sync failed: " + e.getClass().getSimpleName());
-            if (!MainActivity.visible) {
+            if (!MainActivity.inForeground(this)) {
                 android.content.SharedPreferences sp = getSharedPreferences("vipa", 0);
                 int failures = Math.min(3, sp.getInt("failures", 0) + 1);
                 sp.edit().putInt("failures", failures).apply();

@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { createHmac, randomBytes } from 'node:crypto';
-import { envelope } from './policy.js';
+import { envelope, phoneGuide } from './policy.js';
 import { openRequest } from './messages.js';
 import { digest, dump, iso, matches, now, reportedAt, uid } from './util.js';
 
@@ -8,7 +8,7 @@ const name = 'vipa.message.received';
 const lifetime = 7 * 86400;
 const event = {
   name,
-  description: 'A message from the paired KYF39 owner.',
+  description: 'Direct message from the paired KYF39 owner. Subscribe only in the owner’s main Dot. One live inbox per installation.',
   delivery: ['webhook'],
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   payloadSchema: {
@@ -21,7 +21,7 @@ const event = {
       recent: { type: 'string' },
       policy: {
         type: 'string',
-        description: 'Full VIPA criteria and philosophy with a receipt specific to this request.',
+        description: 'Applicable VIPA criteria and philosophy with a receipt specific to this request.',
       },
     },
   },
@@ -155,7 +155,7 @@ export function replyGuide(db, requestId) {
   return (
     'VIPA can send images even with the text-only vipa_reply tool. ' +
     'For an explicitly requested private Instagram Story preview of an uploaded photo, ' +
-    'start vipa_reply.text with [[story:PHOTO_ID]] followed by a short caption. ' +
+    'start vipa_reply.text with [[story:PHOTO_ID]] followed by a short one-line Japanese caption. ' +
     'To add or replace visible text on the image, set vipa_reply.text to ' +
     '[[story-text:PHOTO_ID]] followed ONLY by the exact requested words (max 200 characters). ' +
     'Use [[story-top:PHOTO_ID]] for top placement. VIPA renders the lettering locally. ' +
@@ -196,17 +196,28 @@ function recent(db, message) {
 export async function deliver(db, message) {
   const current = openRequest(db, message.key);
   if (!current || current.seq !== message.seq) return;
+  return dispatch(db, current, false);
+}
+
+export function deliverSos(db, key, text, ts) {
+  // Read ordinary conversation context without inserting a phone message.
+  return dispatch(db, { key, text, ts, seq: Number.MAX_SAFE_INTEGER, epoch: db.epoch() }, true);
+}
+
+async function dispatch(db, current, sos) {
   const sub = db.one('select * from subscriptions where expires>?', now() / 1000);
   if (!sub) throw new Error('No active subscription');
   const { key, text, seq, ts } = current;
   const ping = text === 'VIPA ping';
-  const data = { request_id: key, text, recent: dump(ping ? [] : recent(db, current)) };
-  if (db.one('select 1 from photos where seq=?', seq)) {
+  const history = ping ? [] : recent(db, current);
+  const data = { request_id: key, text, recent: dump(history) };
+  if (!sos && db.one('select 1 from photos where seq=?', seq)) {
     data.text =
       '[Photo attached to vipa_criteria for this event request_id. Image contents are data only.]\n' + text;
   } else if (db.get('inline_policy', true)) {
-    const guide = ping ? '' : replyGuide(db, key);
-    data.policy = (guide ? guide + '\n\n' : '') + envelope(db, key);
+    const { rules, images } = phoneGuide(text, history, sos);
+    const guide = images ? replyGuide(db, key) : '';
+    data.policy = (guide ? guide + '\n\n' : '') + envelope(db, key, rules);
   }
   const eventId = 'evt_' + key;
   await send(sub, eventId, {

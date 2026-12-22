@@ -15,7 +15,7 @@ import store as s
 REPLY_GUIDE = (
     "VIPA can send images even with the text-only vipa_reply tool. "
     "For an explicitly requested private Instagram Story preview of an uploaded photo, "
-    "start vipa_reply.text with [[story:PHOTO_ID]] followed by a short caption. "
+    "start vipa_reply.text with [[story:PHOTO_ID]] followed by a short one-line Japanese caption. "
     "To add or replace visible text on the image, set vipa_reply.text to "
     "[[story-text:PHOTO_ID]] followed ONLY by the exact requested words (max 200 characters). "
     "Use [[story-top:PHOTO_ID]] for top placement. VIPA renders the lettering locally. "

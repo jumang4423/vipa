@@ -12,6 +12,11 @@ Use Switch twice for the body list. A tilde marks estimated meal calories or pro
 In a Dot chat with the refreshed VIPA plugin, explicitly address VIPA, e.g.
 “VIPAに記録して。昨夜はよく眠れた” or “VIPAの月次レビューで睡眠と音楽の関係を見せて”.
 The [dedicated prompt and task templates](DOT.md) stay scoped to VIPA.
+For new entries, use brief written Japanese and keep source wording,
+numbers, uncertainty and estimates separate. A formatting request alone
+is never a new observation. For an explicit memory request, use the Dot's
+native notes if available. Verify persistence independently of diary
+storage, instructions and recent messages. Never copy the diary into notes.
 
 ## What changed
 
@@ -19,11 +24,13 @@ The [dedicated prompt and task templates](DOT.md) stay scoped to VIPA.
 | --- | --- | --- |
 | Handset | Persistent text, photo and voice outbox, long polling, local alarms, daily list | Same controls, labels for new categories, zero and estimates distinguished, quiet deliveries leave the unread indicator off |
 | Intake | One signed event to an Inbox task, limited body categories | Same event and reply path, structured observations and source, separate explicit chat tool |
-| Timing | Four Dot checks at 07:00, 16:00, 18:00 and 20:15 on the audited installation, hour-based meal check | Existing tasks at 07:00, 14:00, 18:00 and 19:00 JST, meal slots and fresh checks before delivery |
+| Timing | Four Dot checks at 07:00, 16:00, 18:00 and 20:15 on the audited installation, hour-based meal check | Optional checks default to 07:00, 14:00, 18:00 and 19:00 JST with meal slots and fresh checks before delivery |
 | Analysis | Raw diary and up to 45 days per history call | Local daily, weekly and monthly reviews over all retained observations, with corrections invalidating affected results |
 
-The phone sends authenticated HTTPS requests through the existing tunnel.
-FastAPI stores a unique message key in SQLite. Selected exact lookups stay local.
+The phone sends authenticated HTTPS requests to its paired backend.
+Mac hosting uses a tunnel and FastAPI. Cloud hosting uses a Worker and
+Durable Object. Each backend stores a unique message key in SQLite and
+can answer selected exact lookups directly.
 Otherwise the server sends the paired Inbox one signed `vipa.message.received`
 event with the request ID, recent context and policy. Dot interprets the language.
 A photo turn fetches its policy and image together. The OAuth-protected MCP
@@ -35,8 +42,10 @@ Unknown, implausibly old or future device timestamps fall back to server receipt
 
 ## Storage and controls
 
-The only active ledger is `$VIPA_HOME/data/life.sqlite`, normally under `~/.vipa`.
-On first upgrade, [store.py](store.py) takes a verified SQLite online backup
+On Cloud, the active ledger lives in the Durable Object. A Mac copy
+from before [migration](../cloud/MIGRATION.md) is frozen. For Mac hosting
+the active ledger is `$VIPA_HOME/data/life.sqlite`, normally under `~/.vipa`.
+On the first Mac upgrade, [store.py](store.py) takes a verified SQLite online backup
 under `$VIPA_HOME/backups/` before DDL. The migration adds an active-day index,
 `review_cache(period, day, body)` and three invalidation triggers in a transaction.
 It leaves existing diary JSON and revisions untouched. The existing state table
@@ -60,7 +69,7 @@ additional browser job. Asking for a review in Dot shares the requested result w
 
 ## Scheduling and quiet hours
 
-1. Keep one Inbox subscription. For Mac hosting use `route=dot` and `dot_daily=true`. Manage the owner's chosen checks in [Scheduled](https://chatgpt.com/scheduled). Read the full active VIPA list and call `vipa_sync_schedule` after edits. Never sync event tasks or replace the snapshot with a partial list.
+1. Have the [main Dot](DOT.md#where-to-schedule-vipa) manage one inbox and only the owner's selected scheduled checks. Bind **VIPA Cloud** for Cloud or **VIPA** for Mac hosting with `route=dot` and `dot_daily=true`. Compare the full [Scheduled](https://chatgpt.com/scheduled) list with Dot activity before calling `vipa_sync_schedule`. Never sync event tasks or replace the snapshot with a partial list.
 2. [Link each selected check](DOT.md#scheduled-checks) by its stable ID. A fresh complete snapshot overrides default times for linked IDs. An absent linked task, disallowed weekday or wrong occurrence blocks delivery. A stale or missing snapshot leaves default windows and ordinary polling. Re-link when replacing a task. A wake hint alone never starts a check.
 3. Daily IDs are `vipa:YYYY-MM-DD:reason`. VIPA holds proposals submitted up to ten minutes early on the same Japan date. At the scheduled time it rechecks the task, quiet hours and diary. It drops expired checks at 15 minutes for morning or 30 for the others. Accepted IDs prevent repeats across restarts and chat clears. Phone messages over 30 minutes old remain in history silently.
 4. Set `quiet_hours` in the Mac's private `data/schedule.json` or the [live Cloud routine](../cloud/MIGRATION.md#change-the-routine-or-quiet-hours). A morning check during quiet hours can wait up to two hours. It checks sleep again on release. Other timed questions are suppressed. Explicit reminders and direct replies remain available. Sync the phone after changing offline alerts.
@@ -98,6 +107,10 @@ or a delay of 30 minutes or more.
 
 ## Deployment, verification and rollback
 
+For Cloud use [the migration and recovery guide](../cloud/MIGRATION.md).
+The steps below apply to Mac hosting. For a task-only move on either backend,
+follow [the main Dot procedure](DOT.md#move-an-existing-task-to-the-main-dot).
+
 Keep a private copy of the current server files, policy documents, saved task prompts,
 timing snapshot, routine and signed APK. Verify the core launch agent points to the
 checkout being upgraded. Test before touching the live data.
@@ -106,15 +119,15 @@ checkout being upgraded. Test before touching the live data.
 ./vipa test
 node app/test_inbox.js
 ./vipa check
-./vipa reviews --enable --link MORNING_ID MEALS_ID DINNER_ID EVENING_ID
 ./vipa restart
 ./vipa check
 ```
 
-Substitute the verified IDs or omit --link to use the default windows.
-Do not run the legacy migration. Wait for pending turns to finish before restart.
+[Link the verified IDs](DOT.md#scheduled-checks) only for selected checks.
+Preserve the existing review settings. Do not run the legacy migration.
+Wait for pending turns to finish before restart.
 Refresh tools in the existing VIPA plugin settings. Confirm the pairing, one
-monitoring Inbox, the four timed prompts, time zone, city for weather and the
+monitoring Inbox, requested timed prompts, time zone, city for weather and the
 complete wake snapshot. Leave unrelated monitors and calendar alarms alone.
 Install the matching signed APK with `adb install -r app/vipa.apk`, retain app
 network access and reopen VIPA. A live `./vipa ping` writes a diagnostic pair to

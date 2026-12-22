@@ -1,9 +1,11 @@
 package os.vipa.life;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.PowerManager;
 import android.text.InputType;
 import android.util.Log;
 import android.view.KeyEvent;
@@ -247,6 +249,10 @@ public class MainActivity extends Activity {
 
     public static volatile boolean visible = false;
 
+    static boolean inForeground(Context c) {
+        return visible && ((PowerManager) c.getSystemService(POWER_SERVICE)).isInteractive();
+    }
+
     private final VoiceRecorder rec = new VoiceRecorder();
     // A voice note is a sentence, not a recording session: half an hour of forgotten microphone
     // is battery, privacy and a 5 MB upload. Ten minutes is the ceiling, and closing the phone
@@ -328,6 +334,13 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         buildTextOverlay();
         softkeys = new SoftkeyBar(this);
+        softkeys.setOnTouchListener((v, event) -> {
+            if (attachment == null || keyboardActive || choices != null) return false;
+            int key = softkeys.photoTap(event);
+            if (key == KeyEvent.KEYCODE_F3) hideTextEntry();
+            if (key == KeyEvent.KEYCODE_F4) sendTextEntry();
+            return true;
+        });
         root.addView(softkeys, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dip(64), android.view.Gravity.BOTTOM));
         setContentView(root);
@@ -382,13 +395,16 @@ public class MainActivity extends Activity {
                 public void onReceive(android.content.Context c, android.content.Intent i) {
                     Log.i(TAG, "network changed");
                     Outbox.kick(MainActivity.this);
-                    if (!visible && !isInitialStickyBroadcast()
+                    boolean foreground = inForeground(c);
+                    // A held reply can still be waiting on the previous network.
+                    if (!foreground && !isInitialStickyBroadcast()
                         && !i.getBooleanExtra(android.net.ConnectivityManager.EXTRA_NO_CONNECTIVITY, false)
-                        && c.getSharedPreferences("vipa", 0).getInt("failures", 0) > 0)
+                        && (Box.abort() || c.getSharedPreferences("vipa", 0).getInt("failures", 0) > 0))
                         SyncService.start(c);
-                    if (visible && web != null)
+                    if (foreground && web != null)
                         handler.post(new Runnable() {
                             public void run() {
+                                if (!inForeground(MainActivity.this) || isDestroyed()) return;
                                 Box.abort();
                                 web.loadUrl("javascript:try{pollForce()}catch(e){}");
                             }
@@ -408,6 +424,15 @@ public class MainActivity extends Activity {
             android.content.BroadcastReceiver r = new android.content.BroadcastReceiver() {
                 @Override
                 public void onReceive(android.content.Context c, android.content.Intent i) {
+                    // Screen changes can precede onPause or occur without an activity change.
+                    if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) {
+                        if (active.get() == MainActivity.this) pausePolling();
+                        return;
+                    }
+                    if (Intent.ACTION_SCREEN_ON.equals(i.getAction())) {
+                        if (active.get() == MainActivity.this && !visible) resumePolling();
+                        return;
+                    }
                     // ACTION_BATTERY_CHANGED arrives every few seconds; only a real change of
                     // the charger may interrupt the request the page is holding.
                     if (!chargingChanged())
@@ -420,6 +445,8 @@ public class MainActivity extends Activity {
             f.addAction(android.content.Intent.ACTION_POWER_DISCONNECTED);
             // some handsets do not broadcast the power actions; every battery change is a hint
             f.addAction(android.content.Intent.ACTION_BATTERY_CHANGED);
+            f.addAction(Intent.ACTION_SCREEN_OFF);
+            f.addAction(Intent.ACTION_SCREEN_ON);
             registerReceiver(r, f);
             powerReceiver = r;
         } catch (Throwable t) {
@@ -430,7 +457,6 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        visible = true;
         active = new java.lang.ref.WeakReference<>(this);
         Outbox.kick(this);
         try {
@@ -441,9 +467,26 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {
         }
         refreshCharging();
+        resumePolling();
+    }
+
+    private void resumePolling() {
+        // Boot or wake can resume the activity before the display is interactive.
+        visible = ((PowerManager) getSystemService(POWER_SERVICE)).isInteractive();
+        if (!visible) {
+            SyncService.start(this);
+            return;
+        }
         Box.abort();
         resumeSync = pageReady;
         if (resumeSync) handler.postDelayed(this::resumeInbox, 550);
+    }
+
+    private void pausePolling() {
+        if (!visible) return;
+        visible = false;
+        Box.abort();
+        SyncService.start(this);
     }
 
     private void resumeInbox() {
@@ -480,12 +523,9 @@ public class MainActivity extends Activity {
         // drop its recording state.
         stopCaption(true);
         abortVoice("pause");
-        visible = false;
         if (active.get() == this) active.clear();
-        Box.abort();
-        SyncService.start(this);
-        // The WebView keeps its timers running while the screen is off, so the page would keep
-        // polling and mark messages as "seen" that nobody saw — and the notification never fires.
+        pausePolling();
+        // Leave polling to SyncService while the WebView is hidden.
         try {
             if (web != null) {
                 web.pauseTimers();
@@ -496,10 +536,6 @@ public class MainActivity extends Activity {
         super.onPause();
     }
 
-    /**
-     * The page reports what it actually drew, so a message read on screen is never
-     *  announced again as a notification when the phone is closed.
-     */
     public class Bridge {
         @android.webkit.JavascriptInterface
         public void request(int id, String path) {
@@ -513,17 +549,16 @@ public class MainActivity extends Activity {
                 try {
                     boolean wait=path.startsWith("/api/wait");
                     boolean sync=wait || path.equals("/api/thread");
-                    if(sync && !visible) return;
+                    if(sync && !inForeground(MainActivity.this)) return;
                     String url=path;
                     if(sync) url+=(wait?"&":"?")+"plan="+PhonePlan.revision(MainActivity.this);
                     if(path.equals("/api/schedule")) result=PhonePlan.today(MainActivity.this);
                     if(result==null) result=Box.get(url,15000,wait?275000:20000);
-                    if(sync && visible && result!=null){
+                    if(sync && result!=null){
                         if (path.contains("timeout=0&")) Log.i(TAG, "inbox resumed");
-                        if (result.optBoolean("rewind")) Box.consume(MainActivity.this, result);
+                        Box.consume(MainActivity.this, result);
                         result.put("outgoing", savingVoice || Outbox.files(MainActivity.this).length > 0);
                         getSharedPreferences("vipa",0).edit().remove("failures").apply();
-                        PhonePlan.apply(MainActivity.this,result);
                         result.remove("plan");
                         result.remove("reminders");
                     }
@@ -538,11 +573,6 @@ public class MainActivity extends Activity {
                         web.evaluateJavascript("receive(" + id + "," + data + ")", null);
                 });
             }).start();
-        }
-
-        @android.webkit.JavascriptInterface
-        public void seen(int seq) {
-            Box.seen(MainActivity.this, seq);
         }
     }
 
@@ -737,7 +767,13 @@ public class MainActivity extends Activity {
                     if (e.getRepeatCount() == 0 && !captionBusy()) editCaption();
                     return true;
                 }
-                if (c == KeyEvent.KEYCODE_F4) return true;
+                if (c == KeyEvent.KEYCODE_F4) {
+                    // Menu/Cancel emits F3 followed by F4. Only a fresh, standalone Send counts.
+                    if (!keyboardActive && !captionBusy() && e.getRepeatCount() == 0
+                        && System.currentTimeMillis() - lastF3 >= 400L)
+                        sendTextEntry();
+                    return true;
+                }
                 if (captionBusy() && c != KeyEvent.KEYCODE_F3 && c != KeyEvent.KEYCODE_BACK
                     && c != KeyEvent.KEYCODE_POWER && c != KeyEvent.KEYCODE_ENDCALL)
                     return true;
@@ -964,13 +1000,16 @@ public class MainActivity extends Activity {
         skLabels[0] = voice;
         skLabels[1] = text;
         skLabels[2] = "Cancel";
-        skLabels[3] = "";
+        skLabels[3] = captionBusy() ? "" : "Send";
         applySoftkeys();
     }
 
     private void captionReady() {
+        // Show the beginning as well as the end of a dictated caption.
+        textInput.setSingleLine(false);
+        textInput.setMaxLines(5);
         captionKeys("Voice", "Text");
-        captionStatus.setText("OK to send");
+        captionStatus.setText("中央キーか右下で送信　左下で取消");
         armIdleClose();
     }
 
@@ -988,6 +1027,7 @@ public class MainActivity extends Activity {
     }
 
     private void editCaption() {
+        textInput.setSingleLine(true);
         keyboardMode(true);
         textInput.setFocusableInTouchMode(true);
         textInput.requestFocus();
@@ -1001,7 +1041,7 @@ public class MainActivity extends Activity {
         try {
             captionTake = new Caption(this);
         } catch (Exception ex) {
-            captionStatus.setText("Mic unavailable · Try Text");
+            captionStatus.setText("録音できません。Text で入力");
             return;
         }
         handler.removeCallbacks(closeTextAfterIdle);
@@ -1034,7 +1074,7 @@ public class MainActivity extends Activity {
                 captionReady();
                 if (discard) return;
                 if (result == null || result.isEmpty()) {
-                    captionStatus.setText("Try Voice again or use Text");
+                    captionStatus.setText("音声を再録音するか Text で入力");
                     return;
                 }
                 if (textInput.length() > 0) textInput.append(" ");
@@ -1110,7 +1150,8 @@ public class MainActivity extends Activity {
 
     private void armIdleClose() {
         handler.removeCallbacks(closeTextAfterIdle);
-        handler.postDelayed(closeTextAfterIdle, 10 * 60 * 1000L); // 10 min
+        // An unsent photo exists only in memory. Keep it until Send or Cancel.
+        if (attachment == null) handler.postDelayed(closeTextAfterIdle, 10 * 60 * 1000L);
     }
 
     private void showTextEntry() {
@@ -1146,6 +1187,7 @@ public class MainActivity extends Activity {
             stopCaption(true);
             transcribing = false;
             captionStatus.setVisibility(View.GONE);
+            textInput.setSingleLine(true);
             textInput.setFocusableInTouchMode(true);
             skLabels[0] = "Voice";
             skLabels[1] = "Switch";
@@ -1207,8 +1249,8 @@ public class MainActivity extends Activity {
         String safe = reason == null ? "" : reason.replace("<", "(").replace(">", ")");
         return "<!doctype html><html><head><meta charset='utf-8'>"
             + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-            + "<style>@font-face{font-family:Misaki;src:url(misaki_gothic.ttf)}html,body{margin:0;background:#000;color:#fff;"
-            + "font-family:Misaki,sans-serif}div{padding:16px;font-size:21px;line-height:1.7}"
+            + "<style>@font-face{font-family:DotGothic16;src:url(DotGothic16-Regular.ttf)}html,body{margin:0;background:#000;color:#fff;"
+            + "font-family:DotGothic16,sans-serif}div{padding:16px;font-size:21px;line-height:1.7}"
             + ".s{color:#777;font-size:17px;margin-top:18px}</style></head><body><div>"
             + "Cannot reach the server.<br>Press the menu key to retry."
             + "<div class='s'>" + safe + "</div>"

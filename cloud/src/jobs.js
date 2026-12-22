@@ -1,4 +1,4 @@
-import { expireTask } from './task-actions.js';
+import { expireTask, expireChatTasks } from './task-actions.js';
 import { now } from './util.js';
 import { calendarAlerts, refreshCalendar } from './calendar.js';
 import { deliver } from './events.js';
@@ -73,6 +73,8 @@ export function dueJobs(db) {
       'DELETE FROM chunks WHERE key IN (SELECT key FROM chunks GROUP BY key HAVING max(ts)<?)',
       at - 86400000,
     );
+    db.run('DELETE FROM sos_requests WHERE ts<=?', at - 600000);
+    expireChatTasks(db);
     calendarAlerts(db);
     tick(db);
   });

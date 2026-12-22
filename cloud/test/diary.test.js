@@ -305,3 +305,18 @@ test('only substantial weekly shifts versus both prior weeks produce a highlight
     assert.equal(highlight(report(db, 'weekly', end)), null);
   }
 });
+
+test('voice instructions cannot become meals, actual reports retain the original and estimate provenance', () => {
+  const db = database();
+  for (const raw of ['毎回この形で記録するようにメモして。', '食事の記録は要点だけを短い書き言葉で。', '記録の書式を撤回して', 'ええと、次から記録するときは短くまとめて保存するようにお願いします。']) {
+    db.run('INSERT INTO messages(key,role,text,ts) VALUES(?,?,?,?)', raw, 'user', raw, Date.now());
+    assert.throws(() => write(db, raw, { add: [meal] }), /preference/);
+  }
+  assert.equal(db.all('SELECT id FROM diary').length, 0);
+  const raw = '毎回短い書き言葉で。えっと昼にカレー、表示は620kcal。';
+  const [entry] = write(db, 'mixed', { add: [{ ...meal, text: '昼食 カレー', estimated: ['p'] }] }, raw);
+  assert.equal(entry.text, '昼食 カレー');
+  assert.equal(entry.kcal, 620);
+  assert.deepEqual(entry.estimated, ['p']);
+  assert.equal(diary(db, entry.date, true).entries[0].source.raw, raw);
+});

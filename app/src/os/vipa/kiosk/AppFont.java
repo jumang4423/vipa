@@ -11,7 +11,7 @@ final class AppFont {
 
     static synchronized Typeface get(Context context) {
         if (face == null)
-            face = Typeface.createFromAsset(context.getAssets(), "misaki_gothic.ttf");
+            face = Typeface.createFromAsset(context.getAssets(), "DotGothic16-Regular.ttf");
         return face;
     }
 

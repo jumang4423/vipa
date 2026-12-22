@@ -216,3 +216,35 @@ test('history filtering keeps long meetings already in progress and rules from p
     ['ongoing', 'annual'],
   );
 });
+
+test('finished meetings survive the old cache cutoff until midnight in Japan', async (t) => {
+  const body = calendar(
+    event('morning', 'DTSTART:20261219T010000Z\nDTEND:20261219T020000Z\nSUMMARY:Morning'),
+    event('tomorrow', 'DTSTART:20261220T180000\nDTEND:20261220T190000\nSUMMARY:Next'),
+  );
+  const { db, advance } = setup(t, '2026-12-19T23:59', [body]);
+  const source = urls.slice(0, 1);
+  await refreshCalendar(db, source);
+  // Upgrade from a cache truncated by the old six-hour filter.
+  const old = db.get('calendar');
+  delete old.feeds[0].from;
+  old.feeds[0].instances.shift();
+  db.set('calendar', old);
+  await refreshCalendar(db, source);
+  const { plan, revision } = bundle(db);
+  const today = plan.days['2026-12-19'];
+  assert.deepEqual(
+    today.items.map((e) => e.title),
+    ['Breakfast', 'Morning'],
+  );
+  assert.equal(plan.alerts.length, 1);
+  assert.equal(bundle(db, revision).plan, undefined);
+  advance(60000);
+  await refreshCalendar(db, source);
+  const next = bundle(db, revision).plan.days['2026-12-20'];
+  assert.deepEqual(
+    next.items.map((e) => e.title),
+    ['Breakfast', 'Next'],
+  );
+  assert.ok(!db.get('calendar').events.some((e) => e.uid === 'morning'));
+});

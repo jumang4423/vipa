@@ -8,7 +8,7 @@ import android.content.Intent;
 public class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent i) {
-        PhonePlan.apply(c, null);
+        PhonePlan.restore(c);
         PollReceiver.schedule(c, 60_000L);
         if (Intent.ACTION_BOOT_COMPLETED.equals(i.getAction())) {
             Intent open = new Intent(c, MainActivity.class);

@@ -11,6 +11,10 @@ Use this guide for a person or a Dot helping them. The default setup is one logg
 
 Start with [the conversation guide](SETUP.md) if the owner hasn't chosen a
 backend yet. Use these steps when they choose to host VIPA on their Mac.
+Use the owner's [main Dot](https://chatgpt.com/dots) for every VIPA schedule.
+The Mac service uses **VIPA**. For **VIPA Cloud**, follow the
+[cloud guide](cloud/MIGRATION.md). Never register a substitute through
+ordinary ChatGPT.
 
 Work on the owner's Mac in a persistent checkout. A cloud workspace cannot see the USB handset or run the owner's login services. If you cannot access their Mac, give the owner one local step at a time and continue the cloud steps yourself where possible. Do not claim access to a device you have not checked.
 
@@ -49,8 +53,8 @@ If settings exist, use `./vipa check` first. Run `./vipa setup` without argument
 
 1. Open [ChatGPT Plugins](https://chatgpt.com/plugins). Add a custom MCP server named VIPA. Use OAuth and the printed HTTPS URL ending in `/mcp`. Use the owner's account. If custom MCP events are unavailable, see the Codex alternative below.
 2. Review [what is shared](#privacy-and-access). The owner should check the pairing page domain against their own ngrok origin and run `./vipa approve` on the Mac for this connection only. Type the displayed 12-character code at the hidden prompt. Choose Continue in the browser within two minutes. If expired, restart the connection.
-3. Inspect the tools. If `vipa_criteria` or the `policy_receipt` argument on `vipa_reply` is missing, use **Refresh tools** in the VIPA plugin settings. Create or update just one [VIPA inbox](server/DOT.md). In [Scheduled](https://chatgpt.com/scheduled), confirm the trigger is `vipa.message.received` and the task is monitoring. A connected plugin alone is insufficient.
-4. Run `./vipa check`. Expect local and tunnel OK and one active subscription for the Dot route. Run `./vipa ping` to send one visible test. A matching reply proves the Mac-to-Dot round trip. It does not prove delivery to the handset.
+3. Inspect the tools. If `vipa_criteria` or the `policy_receipt` argument on `vipa_reply` is missing, use **Refresh tools** in the VIPA plugin settings. Have the main Dot create or update just one [VIPA inbox](server/DOT.md#required-inbox) on the Mac plugin. In [Scheduled](https://chatgpt.com/scheduled), confirm the trigger is `vipa.message.received` and the task is monitoring. A connected plugin alone is insufficient.
+4. Run `./vipa check`. Expect local and tunnel OK and one active subscription for the Dot route. Run `./vipa ping` to send one visible test. A matching reply confirms the server round trip. Verify the corresponding main Dot run and handset delivery separately.
 
 ## 4. Pair and test the phone
 
@@ -69,7 +73,7 @@ Send **VIPA ping** from the handset using **Menu → Text**. Confirm **VIPA pong
 
 - **Voice and calendars.** Run `./vipa options` in a local interactive terminal. Enter a Groq API key for voice and private iCal HTTPS URLs for calendars. Blank input preserves the current setting. Use comma-separated URLs and matching labels such as `personal,work`. The second feed is orange, the other feeds blue. The Mac refreshes calendar feeds about every five minutes by default. Set `VIPA_ICS_MIN_INTERVAL` in seconds in private settings to override it. Set `language` to `ja` or `en` in private settings only to force one language.
 - **Routine.** Edit `~/.vipa/data/schedule.json`. Times are 24-hour Japan time. The phone keeps today and tomorrow offline. Changes arrive with the next successful sync. Example below.
-- **Daily checks.** Choose the times and city with the owner. Use the optional [task templates](server/DOT.md). These are separate from the inbox subscription.
+- **Daily checks.** Agree on times with the owner and a city only for weather. Have the main Dot use the optional [task templates](server/DOT.md#scheduled-checks). These are separate from the inbox subscription.
 - **Codex CLI.** For a fresh installation with a signed-in Codex CLI, use `./vipa setup https://YOUR-DOMAIN.ngrok-free.dev --route codex`. Skip the plugin and cloud tasks. The Mac runs ephemeral read-only turns and local daily checks. Set `location` to a latitude and longitude array for local weather. This route does not use Dot memory.
 
 ```json
@@ -84,7 +88,7 @@ Send **VIPA ping** from the handset using **Menu → Text**. Confirm **VIPA pong
 ## Scheduled checks and offline delivery
 
 1. For an existing install, update the Mac service and handset once. In the VIPA plugin settings select **Refresh tools**. Confirm the plugin provides `vipa_sync_schedule`.
-2. Have the Dot verify all active VIPA timed tasks in Scheduled and [sync their times](server/DOT.md#keep-the-phones-wake-times-in-sync). The times in the template are examples. Change, pause or delete tasks without rebuilding the APK. The server deduplicates each daily reason per Japan date, including after a time change. Set quiet hours in the private routine. See [observations and review settings](server/OBSERVATIONS.md) for the delivery windows, the one-time task ID link and the optional Mac review jobs.
+2. Have the main Dot compare its tasks with all active VIPA timed tasks in Scheduled and [sync their times](server/DOT.md#keep-the-phones-wake-times-in-sync). The times in the template are examples. Change, pause or delete tasks without rebuilding the APK. The server deduplicates each daily reason per Japan date, including after a time change. Set quiet hours in the private routine. See [observations and review settings](server/OBSERVATIONS.md) for the delivery windows, the one-time task ID link and the optional Mac review jobs.
 3. Run `./vipa check` for cache age and active count. The private file `~/.vipa/data/dot_schedule.json` holds timing hints. Keep `~/.vipa/data/schedule.json` for the owner's routine. Missing, invalid or week-old hints do not block messages. A direct edit in Scheduled does not trigger an immediate callback. The next timed check reconciles when it has full access. Recent delivery times help if the hint is missing or out of date.
 4. The Mac suggests a wake about three minutes after a scheduled run, or in 10 minutes, whichever comes first. A check that finishes later can arrive on the following sync. The phone retries failed idle requests after 5, 15 and then 30 minutes. Reopen VIPA for an immediate check.
 
@@ -99,7 +103,7 @@ For a USB check, inspect `adb shell dumpsys alarm` for VIPA's PollReceiver and, 
 | Missing dependency | Run `./vipa doctor` from the checkout. Check the Mac user and shell PATH. |
 | Local check fails | Check port 8100, the persistent checkout path and the core log. Run `./vipa setup` to restore launch agents. |
 | Tunnel check fails | Check the ngrok login, reserved domain, active tunnels and ngrok log. Never share the log unredacted. |
-| No subscription | Verify the event trigger in Scheduled. Reconnect the plugin if needed. Avoid creating a second inbox. |
+| No subscription | Verify the main Dot, plugin and event in [the routing checklist](server/DOT.md#where-to-schedule-vipa). Avoid creating a second inbox. |
 | Ping queued without a reply | Inspect the latest inbox run. Confirm it uses the event request_id and either the inline policy receipt or a fresh vipa_criteria read. |
 | Server receives pong but phone does not | Check network permission and the package name. Run `./vipa pair` with the lid open. |
 | APK signature mismatch | Use the original signing key or matching release. Uninstalling may destroy unsent messages. |
@@ -107,7 +111,7 @@ For a USB check, inspect `adb shell dumpsys alarm` for VIPA's PollReceiver and, 
 
 ## Reply latency
 
-Update the existing VIPA inbox instructions from [DOT.md](server/DOT.md) after refreshing plugin tools. Keep the event trigger. The reasoning effort can be adjusted for this inbox alone. A lighter setting may help short exchanges. Keep ordinary Dot settings unchanged.
+Have the main Dot update its existing VIPA inbox instructions from [DOT.md](server/DOT.md) after refreshing plugin tools. Keep the event trigger. The reasoning effort can be adjusted for this inbox alone. A lighter setting may help short exchanges. Keep ordinary Dot settings unchanged.
 
 The Mac handles exact lookups without an agent when possible. Calendar answers require recent data from every configured feed. Meal lookups show logged items only. Explicit Tasks lookups can start the configured browser reader in parallel with Dot. For a count, the Mac waits up to seven seconds for the shared reader before handing off. Read results can be cached for up to five minutes. No periodic browser reads are added.
 

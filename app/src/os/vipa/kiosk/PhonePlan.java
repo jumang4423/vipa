@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.util.Log;
 import java.text.SimpleDateFormat;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.TimeZone;
 import org.json.JSONArray;
@@ -42,22 +43,21 @@ final class PhonePlan {
         return PendingIntent.getBroadcast(c, 1, new Intent(c, LocalReceiver.class), 0);
     }
 
-    // Called on boot, on receipt of a newer plan and when an offline alarm fires.
-    static synchronized void apply(Context c, JSONObject response) {
+    static void restore(Context c) {
+        String local = apply(c, null);
+        if (!local.isEmpty()) Box.notify(c, local, false);
+    }
+
+    // Return any offline alerts due with this response so Box can post them in one batch.
+    static synchronized String apply(Context c, JSONObject response) {
         try {
             SharedPreferences sp = prefs(c);
             long now = System.currentTimeMillis();
             if (response != null && !response.has("plan") && !response.has("reminders")
                 && response.optJSONArray("messages") != null
                 && response.optJSONArray("messages").length() == 0)
-                return;
+                return "";
             JSONObject delivered = read(sp, "delivered");
-            JSONArray names = delivered.names();
-            for (int i = 0; names != null && i < names.length(); i++) {
-                String key = names.getString(i);
-                if (delivered.optLong(key) < now - 7 * 86400000L)
-                    delivered.remove(key);
-            }
             SharedPreferences.Editor edit = sp.edit();
             JSONArray alerts = new JSONArray(sp.getString("alerts", "[]"));
             if (response != null) {
@@ -87,16 +87,19 @@ final class PhonePlan {
                     String id = m.optString("alert_id", "");
                     if (id.length() == 0)
                         continue;
-                    if (delivered.has(id))
+                    // /thread does not mark moved or expired calendar history quiet.
+                    if (delivered.has(id) || (m.optBoolean("calendar") && !active(alerts, id, now)))
                         m.put("quiet", true);
                     delivered.put(id, now);
                 }
             }
             long next = Long.MAX_VALUE;
             StringBuilder due = new StringBuilder();
+            HashSet<String> scheduled = new HashSet<>();
             for (int i = 0; i < alerts.length(); i++) {
                 JSONObject a = alerts.getJSONObject(i);
                 String id = a.getString("id");
+                scheduled.add(id);
                 long at = a.getLong("at");
                 if (delivered.has(id) || a.optLong("until", Long.MAX_VALUE) <= now)
                     continue;
@@ -109,18 +112,34 @@ final class PhonePlan {
                 due.append(a.getString("text"));
                 delivered.put(id, now);
             }
+            // Match delayed server copies before pruning. An offline reminder can remain
+            // in the saved plan for more than a week without a successful sync.
+            JSONArray names = delivered.names();
+            for (int i = 0; names != null && i < names.length(); i++) {
+                String key = names.getString(i);
+                if (delivered.optLong(key) < now - 7 * 86400000L && !scheduled.contains(key))
+                    delivered.remove(key);
+            }
             edit.putString("delivered", delivered.toString()).commit();
             AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
             if (next == Long.MAX_VALUE)
                 am.cancel(alarm(c));
             else
                 am.setExact(AlarmManager.RTC_WAKEUP, next, alarm(c));
-            if (due.length() > 0) {
-                Log.i(TAG, "Local reminder due");
-                Box.notify(c, due.toString());
-            }
+            if (due.length() > 0) Log.i(TAG, "Local reminder due");
+            return due.toString();
         } catch (Exception e) {
             Log.w(TAG, "Plan unavailable: " + e.getClass().getSimpleName());
+            return "";
         }
+    }
+
+    private static boolean active(JSONArray alerts, String id, long now) {
+        for (int i = 0; i < alerts.length(); i++) {
+            JSONObject a = alerts.optJSONObject(i);
+            if (a != null && id.equals(a.optString("id")) && a.optLong("until") > now)
+                return true;
+        }
+        return false;
     }
 }

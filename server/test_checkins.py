@@ -369,6 +369,8 @@ def test_partial_check_links_preserve_other_checks_and_review_state(monkeypatch)
 
     original = run("--enable", "--link", "M", "L", "D", "E")
     updated = run("--link-check", "morning", "A", "--link-check", "meal_check", "B")
+    assert updated["scheduling_policy"]["required_owner"] == "main_dot"
+    assert updated["scheduling_policy"]["ownership_verified_by_server"] is False
     assert updated["task_ids"] == {
         "morning": "A",
         "meal_check": "B",

@@ -3,11 +3,8 @@ code,pre,kbd,samp{font-family:inherit}
 html,body{margin:0;height:100%;overflow:hidden;background:#070a0b;color:#f1f4f3;
  font:18px/1.44 DotGothic16,sans-serif;-webkit-user-select:none;-webkit-text-size-adjust:none}
 svg{width:22px;height:22px;fill:currentColor;shape-rendering:crispEdges;vertical-align:middle}
-header{height:34px;line-height:34px;margin:0 12px;color:#677370}
-#tabs svg{margin-right:7px}
-.p0 svg:first-child,.p1 svg:nth-child(2),.p2 svg:last-child{color:#aff3d8}
-#clock{float:right;font-size:1rem;line-height:34px;white-space:pre;color:#c5cdc9}
-.thread,.health,.sched{position:absolute;top:35px;bottom:64px;left:0;right:0;
+header img{display:block;width:100%;height:auto}
+.thread,.health,.sched{position:absolute;top:9.765625vw;bottom:64px;left:0;right:0;
  padding:8px 12px;overflow-y:auto;overflow-x:hidden}
 .thread{display:flex;flex-direction:column}
 .thread>*{flex-shrink:0}
@@ -76,8 +73,5 @@ header{height:34px;line-height:34px;margin:0 12px;color:#677370}
 .sched .cal.orange.cur{background:#854412}
 .sched .cur .ti,.sched .cur .t{color:#d6ffeb}
 .sched .cur .ti{font-size:1.06rem}
-.new{display:none}
-.unread svg:first-child{color:#aff3d8}
-.unread .new{display:block}
-.unread .dots{fill:#070a0b}
+header.unread{border-bottom:2px solid #aff3d8}
 .b .photo{display:block;width:210px;max-width:100%;height:220px;object-fit:contain;background:#090909;border-radius:6px;margin-bottom:5px}

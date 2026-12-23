@@ -131,20 +131,7 @@ function renderSchedule() {
 
 var view = 0; // 0 thread, 1 routine, 2 health
 
-function heading() {
-  var d = new Date();
-  var tabs = document.getElementById('tabs');
-  tabs.className = 'p' + view + (tabs.classList.contains('unread') ? ' unread' : '');
-  document.getElementById('clock').textContent =
-    (view === 1 ? d.getMonth() + 1 + '/' + d.getDate() + '   ' : '') +
-    two(d.getHours()) +
-    ':' +
-    two(d.getMinutes());
-}
-heading();
-setInterval(heading, 30000);
 function applyView() {
-  heading();
   schedOn = view === 1;
   healthOn = view === 2;
   threadEl.style.display = view === 0 ? 'flex' : 'none';
